@@ -11,6 +11,11 @@ namespace {
 
 class FakeBackend final : public PointerCaptureBackend {
  public:
+  std::optional<PointerPosition> ResolvePosition(
+      std::optional<PointerPosition> anchor) const override {
+    return anchor.value_or(PointerPosition{400, 300});
+  }
+
   bool Apply(const PointerCaptureRequest& request) override {
     calls.push_back(request);
     return succeeds;
@@ -142,13 +147,13 @@ TEST(WindowPointerCaptureOwnerTest, RightDragCapturesUntilButtonRelease) {
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
   ASSERT_TRUE(owner.Pump(false));
 
-  EXPECT_TRUE(owner.OnRightButton(true, false));
+  EXPECT_TRUE(owner.OnRightButton(true, false, {}));
   EXPECT_TRUE(owner.captured());
   EXPECT_FALSE(owner.cursor_visible());
   EXPECT_TRUE(owner.Pump(false));
   EXPECT_TRUE(owner.captured());
 
-  EXPECT_TRUE(owner.OnRightButton(false, false));
+  EXPECT_TRUE(owner.OnRightButton(false, false, {}));
   EXPECT_FALSE(owner.captured());
   EXPECT_FALSE(owner.cursor_visible());
 }
@@ -159,21 +164,17 @@ TEST(WindowPointerCaptureOwnerTest, RightDragRetainsItsEventAnchorAcrossTextFocu
   WindowPointerCaptureOwner owner(&backend);
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
   ASSERT_TRUE(owner.OnRightButton(true, false, PointerPosition{25.0f, 40.0f}));
-  ASSERT_TRUE(backend.calls.back().anchor.has_value());
-  EXPECT_FLOAT_EQ(backend.calls.back().anchor->x, 25.0f);
-  EXPECT_FLOAT_EQ(backend.calls.back().anchor->y, 40.0f);
-
   ASSERT_TRUE(owner.Pump(true));
   EXPECT_FALSE(owner.captured());
-  ASSERT_TRUE(owner.Pump(false));
-  ASSERT_TRUE(backend.calls.back().anchor.has_value());
-  EXPECT_FLOAT_EQ(backend.calls.back().anchor->x, 25.0f);
-  EXPECT_FLOAT_EQ(backend.calls.back().anchor->y, 40.0f);
+  ASSERT_TRUE(backend.calls.back().restore_to);
+  EXPECT_FLOAT_EQ(backend.calls.back().restore_to->x, 25.0f);
+  EXPECT_FLOAT_EQ(backend.calls.back().restore_to->y, 40.0f);
 
-  ASSERT_TRUE(owner.OnRightButton(false, false));
-  query.locked_center = true;
   ASSERT_TRUE(owner.Pump(false));
-  EXPECT_FALSE(backend.calls.back().anchor.has_value());
+  ASSERT_TRUE(owner.OnRightButton(false, false, {}));
+  ASSERT_TRUE(backend.calls.back().restore_to);
+  EXPECT_FLOAT_EQ(backend.calls.back().restore_to->x, 25.0f);
+  EXPECT_FLOAT_EQ(backend.calls.back().restore_to->y, 40.0f);
 }
 
 TEST(WindowPointerCaptureOwnerTest, RightDragPreservesNativeCenterOnRelease) {
@@ -183,13 +184,13 @@ TEST(WindowPointerCaptureOwnerTest, RightDragPreservesNativeCenterOnRelease) {
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
   ASSERT_TRUE(owner.Pump(false));
   ASSERT_TRUE(owner.OnRightButton(true, false, PointerPosition{900.0f, 800.0f}));
-  ASSERT_TRUE(owner.OnRightButton(false, false));
+  ASSERT_TRUE(owner.OnRightButton(false, false, {}));
   EXPECT_TRUE(owner.captured());
   query.locked_center = false;
   ASSERT_TRUE(owner.Pump(false));
-  EXPECT_EQ(backend.calls.back().release_position,
-            PointerReleasePosition::kWindowCenter);
-  EXPECT_FALSE(backend.calls.back().anchor.has_value());
+  ASSERT_TRUE(backend.calls.back().restore_to);
+  EXPECT_FLOAT_EQ(backend.calls.back().restore_to->x, 400);
+  EXPECT_FLOAT_EQ(backend.calls.back().restore_to->y, 300);
 }
 
 TEST(WindowPointerCaptureOwnerTest, FocusLossAndShutdownCancelCursorRestoration) {
@@ -199,16 +200,13 @@ TEST(WindowPointerCaptureOwnerTest, FocusLossAndShutdownCancelCursorRestoration)
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
   ASSERT_TRUE(owner.OnRightButton(true, false, PointerPosition{25.0f, 40.0f}));
   ASSERT_TRUE(owner.OnFocusLost());
-  EXPECT_EQ(backend.calls.back().release_position,
-            PointerReleasePosition::kUnchanged);
-  EXPECT_FALSE(backend.calls.back().anchor.has_value());
+  EXPECT_FALSE(backend.calls.back().restore_to);
 
   query.locked_center = true;
   ASSERT_TRUE(owner.OnFocusGained(false));
-  EXPECT_FALSE(backend.calls.back().anchor.has_value());
+  EXPECT_FALSE(backend.calls.back().restore_to);
   ASSERT_TRUE(owner.Shutdown());
-  EXPECT_EQ(backend.calls.back().release_position,
-            PointerReleasePosition::kUnchanged);
+  EXPECT_FALSE(backend.calls.back().restore_to);
 }
 
 TEST(WindowPointerCaptureOwnerTest, FailedReleaseIsRetriedWhileUnfocused) {
@@ -217,15 +215,29 @@ TEST(WindowPointerCaptureOwnerTest, FailedReleaseIsRetriedWhileUnfocused) {
   ASSERT_TRUE(owner.OnRightButton(true, false, PointerPosition{25.0f, 40.0f}));
   backend.succeeds = false;
   EXPECT_FALSE(owner.OnFocusLost());
-  EXPECT_EQ(backend.calls.back().release_position,
-            PointerReleasePosition::kUnchanged);
+  EXPECT_FALSE(backend.calls.back().restore_to);
   const auto calls_before_retry = backend.calls.size();
   backend.succeeds = true;
   EXPECT_TRUE(owner.Pump(false));
   ASSERT_EQ(backend.calls.size(), calls_before_retry + 1);
   EXPECT_FALSE(backend.calls.back().relative_mode);
-  EXPECT_EQ(backend.calls.back().release_position,
-            PointerReleasePosition::kUnchanged);
+  EXPECT_FALSE(backend.calls.back().restore_to);
+}
+
+TEST(WindowPointerCaptureOwnerTest, FailedBatchReleaseRetriesAtTheDragAnchor) {
+  FakeBackend backend;
+  WindowPointerCaptureOwner owner(&backend);
+  ASSERT_TRUE(owner.OnRightButton(true, false, {25, 40}));
+  owner.BeginEventBatch();
+  ASSERT_TRUE(owner.OnRightButton(false, false, {750, 500}));
+  backend.succeeds = false;
+  EXPECT_FALSE(owner.EndEventBatch());
+
+  backend.succeeds = true;
+  ASSERT_TRUE(owner.Pump(false));
+  ASSERT_TRUE(backend.calls.back().restore_to);
+  EXPECT_FLOAT_EQ(backend.calls.back().restore_to->x, 25);
+  EXPECT_FLOAT_EQ(backend.calls.back().restore_to->y, 40);
 }
 
 TEST(WindowPointerCaptureOwnerTest,
@@ -237,7 +249,7 @@ TEST(WindowPointerCaptureOwnerTest,
   ASSERT_TRUE(owner.Pump(false));
 
   query.locked_center = true;
-  ASSERT_TRUE(owner.OnRightButton(true, false));
+  ASSERT_TRUE(owner.OnRightButton(true, false, {}));
   constexpr int kTenSecondsAt240Hz = 2400;
   for (int pump = 0; pump < kTenSecondsAt240Hz; ++pump) {
     ASSERT_TRUE(owner.Pump(false));
@@ -245,7 +257,7 @@ TEST(WindowPointerCaptureOwnerTest,
   ASSERT_TRUE(owner.captured());
 
   query.locked_center = false;
-  ASSERT_TRUE(owner.OnRightButton(false, false));
+  ASSERT_TRUE(owner.OnRightButton(false, false, {}));
   EXPECT_FALSE(owner.captured());
   EXPECT_TRUE(owner.ShouldDispatchMouseMotion());
 }
@@ -258,8 +270,8 @@ TEST(WindowPointerCaptureOwnerTest,
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
   ASSERT_TRUE(owner.Pump(false));
 
-  ASSERT_TRUE(owner.OnRightButton(true, false));
-  ASSERT_TRUE(owner.OnRightButton(false, false));
+  ASSERT_TRUE(owner.OnRightButton(true, false, {}));
+  ASSERT_TRUE(owner.OnRightButton(false, false, {}));
 
   EXPECT_TRUE(owner.captured());
   EXPECT_FALSE(owner.cursor_visible());
@@ -274,10 +286,10 @@ TEST(WindowPointerCaptureOwnerTest,
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
   ASSERT_TRUE(owner.Pump(false));
 
-  ASSERT_TRUE(owner.OnRightButton(true, false));
+  ASSERT_TRUE(owner.OnRightButton(true, false, {}));
   query.locked_center = true;
   ASSERT_TRUE(owner.OnShiftKeyPressed(false));
-  ASSERT_TRUE(owner.OnRightButton(false, false));
+  ASSERT_TRUE(owner.OnRightButton(false, false, {}));
 
   EXPECT_TRUE(owner.captured());
   EXPECT_FALSE(owner.cursor_visible());
@@ -292,9 +304,9 @@ TEST(WindowPointerCaptureOwnerTest,
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
   ASSERT_TRUE(owner.Pump(false));
 
-  ASSERT_TRUE(owner.OnRightButton(true, false));
+  ASSERT_TRUE(owner.OnRightButton(true, false, {}));
   ASSERT_TRUE(owner.OnShiftKeyPressed(false));
-  ASSERT_TRUE(owner.OnRightButton(false, false));
+  ASSERT_TRUE(owner.OnRightButton(false, false, {}));
 
   EXPECT_FALSE(owner.captured());
   EXPECT_TRUE(owner.ShouldDispatchMouseMotion());
@@ -306,10 +318,10 @@ TEST(WindowPointerCaptureOwnerTest, RightDragDoesNotDependOnNativeLockQuery) {
   WindowPointerCaptureOwner owner(&backend);
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
 
-  EXPECT_TRUE(owner.OnRightButton(true, false));
+  EXPECT_TRUE(owner.OnRightButton(true, false, {}));
   EXPECT_TRUE(owner.captured());
   EXPECT_FALSE(owner.cursor_visible());
-  EXPECT_TRUE(owner.OnRightButton(false, false));
+  EXPECT_TRUE(owner.OnRightButton(false, false, {}));
   EXPECT_FALSE(owner.captured());
   EXPECT_TRUE(owner.cursor_visible());
 }
@@ -320,7 +332,7 @@ TEST(WindowPointerCaptureOwnerTest, TextAndFocusCancelRightDragCapture) {
   WindowPointerCaptureOwner owner(&backend);
   ASSERT_TRUE(owner.RegisterQuery(Query, &query));
 
-  EXPECT_TRUE(owner.OnRightButton(true, true));
+  EXPECT_TRUE(owner.OnRightButton(true, true, {}));
   EXPECT_FALSE(owner.captured());
   EXPECT_FALSE(owner.cursor_visible());
   EXPECT_TRUE(owner.Pump(false));
@@ -372,7 +384,7 @@ TEST(WindowPointerCaptureOwnerTest, TextInputWithoutNativeCursorShowsSystemCurso
   EXPECT_FALSE(owner.captured());
   EXPECT_TRUE(owner.cursor_visible());
 
-  EXPECT_TRUE(owner.OnRightButton(true, true));
+  EXPECT_TRUE(owner.OnRightButton(true, true, {}));
   EXPECT_FALSE(owner.captured());
   EXPECT_TRUE(owner.cursor_visible());
 

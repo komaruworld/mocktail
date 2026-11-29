@@ -34,6 +34,7 @@ with tempfile.TemporaryDirectory(prefix="mocktail_pointer_xvfb_") as directory:
                 "SDL_VIDEODRIVER": "x11",
                 "XDG_RUNTIME_DIR": str(runtime),
                 "MOCKTAIL_POINTER_TEST_XVFB": "1",
+                "MOCKTAIL_GRAPHICS_BACKEND": "direct-vulkan",
             })
             completed = subprocess.run(
                 [binary, *sys.argv[3:]], env=environment, cwd=root, timeout=45,

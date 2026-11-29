@@ -21,8 +21,8 @@ thread_local WindowPointerCaptureOwner* t_pointer_query_owner = nullptr;
 }  // namespace
 
 WindowPointerCaptureOwner::WindowPointerCaptureOwner(
-    PointerCaptureBackend* backend)
-    : backend_(backend) {}
+    PointerCaptureBackend* backend, RestoreCallback on_restore)
+    : backend_(backend), on_restore_(on_restore) {}
 
 WindowPointerCaptureOwner::~WindowPointerCaptureOwner() { Shutdown(); }
 
@@ -91,17 +91,17 @@ bool WindowPointerCaptureOwner::Pump(bool text_input_active) {
     }
     condition_.notify_all();
   }
-  const bool native_lock_active = query_ok && locked_center;
+  native_lock_active_ = query_ok && locked_center;
   // Roblox can keep Shift Lock active while chat has text focus. Honor that
   // native lock so camera motion stays relative and cannot leave the window.
   // Text editing only suppresses the host's fallback RMB camera capture.
   const bool right_drag_active = right_button_held_ && !text_input_active;
-  const bool capture_requested = native_lock_active || right_drag_active;
+  const bool capture_requested = native_lock_active_ || right_drag_active;
   if (!captured_ && capture_requested) {
     release_position_ = right_drag_active
                             ? PointerReleasePosition::kDragStart
                             : PointerReleasePosition::kWindowCenter;
-  } else if (native_lock_active && !right_button_held_ &&
+  } else if (native_lock_active_ && !right_button_held_ &&
              shift_key_pressed_during_right_drag_) {
     // Shift Lock took over the drag. An ordinary drag can also leave the
     // native query locked for one more pump after button-up.
@@ -113,19 +113,16 @@ bool WindowPointerCaptureOwner::Pump(bool text_input_active) {
   return Apply(capture_requested, cursor_visible, release_position_);
 }
 
-bool WindowPointerCaptureOwner::OnRightButton(
-    bool pressed, bool text_input_active,
-    std::optional<PointerPosition> position) {
+bool WindowPointerCaptureOwner::OnRightButton(bool pressed,
+                                              bool text_input_active,
+                                              PointerPosition position) {
   if (pressed) {
     focused_ = true;
     if (!right_button_held_ && !captured_) right_drag_anchor_ = position;
   }
   right_button_held_ = pressed;
   const bool applied = Pump(text_input_active);
-  if (!pressed) {
-    right_drag_anchor_.reset();
-    shift_key_pressed_during_right_drag_ = false;
-  }
+  if (!pressed) shift_key_pressed_during_right_drag_ = false;
   return applied;
 }
 
@@ -159,92 +156,148 @@ bool WindowPointerCaptureOwner::OnFocusLost() {
 
 bool WindowPointerCaptureOwner::Shutdown() {
   ClearQuery();
+  in_event_batch_ = false;
   return OnFocusLost();
+}
+
+void WindowPointerCaptureOwner::BeginEventBatch() { in_event_batch_ = true; }
+
+void WindowPointerCaptureOwner::PrepareMouseEvent(
+    platform::PlatformEvent& event) {
+  if (auto* motion = std::get_if<platform::MouseMotionEvent>(&event.payload)) {
+    motion->relative_mode = captured_;
+    if (restored_cursor_) {
+      // The coordinates in the queue still include the camera drag. Only
+      // motion following the release contributes to the free cursor.
+      restored_cursor_ = backend_->ResolvePosition(
+          PointerPosition{restored_cursor_->x + motion->delta_x,
+                          restored_cursor_->y + motion->delta_y});
+      if (restored_cursor_) {
+        motion->x = restored_cursor_->x;
+        motion->y = restored_cursor_->y;
+      }
+    }
+  } else if (auto* button =
+                 std::get_if<platform::MouseButtonEvent>(&event.payload)) {
+    button->relative_mode = captured_;
+    auto position = restored_cursor_;
+    if (captured_ && backend_ && button->button == SDL_BUTTON_RIGHT &&
+        !button->pressed &&
+        release_position_ == PointerReleasePosition::kDragStart &&
+        right_drag_anchor_ &&
+        !(shift_key_pressed_during_right_drag_ && native_lock_active_)) {
+      // Roblox must receive button-up before its lock state can be queried.
+      // Give it the drag's absolute release point in that same button event.
+      position = backend_->ResolvePosition(right_drag_anchor_);
+      button->use_capture_anchor = position.has_value();
+    }
+    if (position) {
+      button->x = position->x;
+      button->y = position->y;
+    }
+  } else if (auto* wheel =
+                 std::get_if<platform::MouseWheelEvent>(&event.payload)) {
+    wheel->relative_mode = captured_;
+    if (restored_cursor_) {
+      wheel->mouse_x = restored_cursor_->x;
+      wheel->mouse_y = restored_cursor_->y;
+    }
+  }
+}
+
+bool WindowPointerCaptureOwner::EndEventBatch() {
+  in_event_batch_ = false;
+  return Commit();
 }
 
 bool WindowPointerCaptureOwner::Apply(
     bool capture, bool cursor_visible, PointerReleasePosition release_position) {
-  if (state_valid_ && capture == captured_ && cursor_visible == cursor_visible_) {
+  if (capture || release_position == PointerReleasePosition::kUnchanged) {
+    restored_cursor_.reset();
+  } else if (captured_ && backend_) {
+    if (release_position == PointerReleasePosition::kWindowCenter) {
+      restored_cursor_ = backend_->ResolvePosition(std::nullopt);
+    } else if (right_drag_anchor_) {
+      restored_cursor_ = backend_->ResolvePosition(right_drag_anchor_);
+    }
+    if (restored_cursor_ && on_restore_) on_restore_(*restored_cursor_);
+  }
+  captured_ = capture;
+  cursor_visible_ = cursor_visible;
+  if (!capture && !right_button_held_) right_drag_anchor_.reset();
+  return in_event_batch_ || Commit();
+}
+
+bool WindowPointerCaptureOwner::Commit() {
+  PointerCaptureRequest request{captured_, cursor_visible_, restored_cursor_};
+  if (restored_cursor_) {
+    // A resize or a focus change can follow the last mouse event in the batch.
+    request.restore_to = backend_->ResolvePosition(restored_cursor_);
+    if (on_restore_ && request.restore_to &&
+        (request.restore_to->x != restored_cursor_->x ||
+         request.restore_to->y != restored_cursor_->y)) {
+      on_restore_(*request.restore_to);
+    }
+  }
+  restored_cursor_.reset();
+  if (state_valid_ && captured_ == applied_.relative_mode &&
+      cursor_visible_ == applied_.cursor_visible && !request.restore_to) {
     return true;
   }
-  if (backend_ == nullptr) {
-    captured_ = false;
-    cursor_visible_ = true;
-    return !capture && cursor_visible;
-  }
-  if (backend_->Apply(
-          {capture, cursor_visible, right_drag_anchor_, release_position})) {
-    state_valid_ = true;
-    const bool capture_changed = capture != captured_;
-    const bool cursor_changed = cursor_visible != cursor_visible_;
-    captured_ = capture;
-    cursor_visible_ = cursor_visible;
-    if (capture_changed && capture) {
-      std::fprintf(stderr, "  [input] SDL relative pointer capture enabled\n");
-    } else if (capture_changed) {
-      std::fprintf(stderr, "  [input] SDL relative pointer capture released\n");
+  if (backend_ && backend_->Apply(request)) {
+    if (captured_ != applied_.relative_mode) {
+      std::fprintf(stderr, "  [input] SDL relative pointer capture %s\n",
+                   captured_ ? "enabled" : "released");
     }
-    if (cursor_changed) {
+    if (cursor_visible_ != applied_.cursor_visible) {
       std::fprintf(stderr, "  [input] SDL system cursor %s\n",
-                   cursor_visible ? "shown" : "hidden");
+                   cursor_visible_ ? "shown" : "hidden");
     }
+    state_valid_ = true;
+    applied_ = {captured_, cursor_visible_, std::nullopt};
     return true;
   }
-  state_valid_ = backend_->Apply({});
+  applied_ = {};
+  state_valid_ = backend_ && backend_->Apply({false, true, request.restore_to});
+  if (!state_valid_) restored_cursor_ = request.restore_to;
   captured_ = false;
   cursor_visible_ = true;
   return false;
 }
 
+std::optional<PointerPosition> SdlPointerCaptureBackend::ResolvePosition(
+    std::optional<PointerPosition> anchor) const {
+  auto* window = static_cast<SDL_Window*>(window_);
+  int width = 0, height = 0;
+  if (!window || SDL_GetKeyboardFocus() != window ||
+      !SDL_GetWindowSize(window, &width, &height) || width <= 0 ||
+      height <= 0) {
+    return std::nullopt;
+  }
+  if (!anchor) return PointerPosition{width / 2.0f, height / 2.0f};
+  if (!std::isfinite(anchor->x) || !std::isfinite(anchor->y))
+    return std::nullopt;
+  return PointerPosition{std::clamp(anchor->x, 0.0f, width - 1.0f),
+                         std::clamp(anchor->y, 0.0f, height - 1.0f)};
+}
+
 bool SdlPointerCaptureBackend::Apply(const PointerCaptureRequest& request) {
   auto* window = static_cast<SDL_Window*>(window_);
-  if (window == nullptr) {
+  if (!window) {
     return false;
   }
-
-  if (request.relative_mode && !relative_mode_) {
-    if (!SDL_SetWindowMouseGrab(window, true)) {
-      return false;
-    }
-    if (request.release_position == PointerReleasePosition::kDragStart) {
-      drag_start_ = request.anchor;
-      if (!drag_start_) {
-        drag_start_.emplace();
-        SDL_GetMouseState(&drag_start_->x, &drag_start_->y);
-      }
-    }
-  }
-  if (!request.relative_mode && relative_mode_ &&
-      request.release_position != PointerReleasePosition::kUnchanged &&
-      SDL_GetKeyboardFocus() == window) {
-    // Set SDL's absolute position before unlocking so the next button event
-    // agrees with the cursor that Roblox draws.
-    int width = 0;
-    int height = 0;
-    if (SDL_GetWindowSize(window, &width, &height) && width > 0 && height > 0) {
-      if (request.release_position == PointerReleasePosition::kWindowCenter) {
-        SDL_WarpMouseInWindow(window, width / 2.0f, height / 2.0f);
-      } else if (drag_start_ && std::isfinite(drag_start_->x) &&
-                 std::isfinite(drag_start_->y)) {
-        const float x = std::clamp(drag_start_->x, 0.0f, width - 1.0f);
-        const float y = std::clamp(drag_start_->y, 0.0f, height - 1.0f);
-        SDL_WarpMouseInWindow(window, x, y);
-      }
-    }
-  }
-  if (request.relative_mode != relative_mode_ &&
-      !SDL_SetWindowRelativeMouseMode(window, request.relative_mode)) {
-    if (request.relative_mode) {
-      drag_start_.reset();
-      SDL_SetWindowMouseGrab(window, false);
-    }
+  if (request.relative_mode && !SDL_SetWindowMouseGrab(window, true)) {
     return false;
   }
-  relative_mode_ = request.relative_mode;
-  if (!relative_mode_) {
-    drag_start_.reset();
+  if (request.restore_to && SDL_GetKeyboardFocus() == window) {
+    SDL_WarpMouseInWindow(window, request.restore_to->x, request.restore_to->y);
   }
-  if (!request.relative_mode && !SDL_SetWindowMouseGrab(window, false)) return false;
+  if (!SDL_SetWindowRelativeMouseMode(window, request.relative_mode)) {
+    return false;
+  }
+  if (!request.relative_mode && !SDL_SetWindowMouseGrab(window, false)) {
+    return false;
+  }
   return request.cursor_visible ? SDL_ShowCursor() : SDL_HideCursor();
 }
 

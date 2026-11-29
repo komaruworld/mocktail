@@ -582,14 +582,20 @@ RobloxInputDispatchResult RobloxInputRouter::HandleMouseButtonLocked(
   }
   const platform::SurfaceCoordinateTransform transform =
       CoordinateTransform(snapshot_.viewport);
+  const bool use_event_position =
+      !event.relative_mode || event.use_capture_anchor;
+  const float button_x =
+      use_event_position ? transform.HostLogicalToGuestX(event.x) : mouse_x_;
+  const float button_y =
+      use_event_position ? transform.HostLogicalToGuestY(event.y) : mouse_y_;
   if (!event.relative_mode) {
-    mouse_x_ = transform.HostLogicalToGuestX(event.x);
-    mouse_y_ = transform.HostLogicalToGuestY(event.y);
+    mouse_x_ = button_x;
+    mouse_y_ = button_y;
   }
   const float max_x = std::max(0.0F, transform.guest_width() - 1.0F);
   const float max_y = std::max(0.0F, transform.guest_height() - 1.0F);
-  const float clamped_x = std::clamp(mouse_x_, 0.0f, max_x);
-  const float clamped_y = std::clamp(mouse_y_, 0.0f, max_y);
+  const float clamped_x = std::clamp(button_x, 0.0f, max_x);
+  const float clamped_y = std::clamp(button_y, 0.0f, max_y);
   // Let Roblox decide whether a click releases TextBox focus.
   Status status = sink_.mouse_button(sink_.context, clamped_x, clamped_y,
                                      event.pressed, roblox_button);

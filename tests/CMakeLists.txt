@@ -679,7 +679,7 @@ if(X11_FOUND AND X11_Xtst_FOUND AND MOCKTAIL_TEST_XVFB AND
    MOCKTAIL_TEST_PYTHON AND NOT CMAKE_CROSSCOMPILING)
   add_executable(window_pointer_capture_sdl_test window_pointer_capture_sdl_test.cc)
   target_link_libraries(window_pointer_capture_sdl_test PRIVATE
-    mocktail_window SDL3::SDL3 GTest::gtest_main Threads::Threads
+    mocktail_window Mocktail::InputRuntime SDL3::SDL3 GTest::gtest_main Threads::Threads
     X11::X11 X11::Xtst)
   mocktail_apply_compile_options(window_pointer_capture_sdl_test)
   add_test(NAME WindowPointerCaptureSdlTest.X11

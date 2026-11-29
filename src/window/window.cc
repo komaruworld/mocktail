@@ -953,7 +953,11 @@ bool ActivateWindowEventLifecycles() {
   g_pointer_capture_backend =
       std::make_unique<SdlPointerCaptureBackend>(g_state.sdl_window);
   g_pointer_capture_owner = std::make_unique<WindowPointerCaptureOwner>(
-      g_pointer_capture_backend.get());
+      g_pointer_capture_backend.get(), [](PointerPosition position) {
+        g_platform_event_observer.Notify(
+            {SDL_GetTicksNS(),
+             platform::MouseMotionEvent{position.x, position.y}});
+      });
   fprintf(stderr,
           "  [input] SDL event pump target=%llu Hz raw-motion, no smoothing\n",
           static_cast<unsigned long long>(kProductionInputPumpHz));
@@ -2268,10 +2272,13 @@ bool PumpEvents() {
   if (g_text_input_owner != nullptr && !g_text_input_owner->Pump()) {
     fprintf(stderr, "  [input] SDL text-input state update failed\n");
   }
-  if (g_pointer_capture_owner != nullptr &&
-      !g_pointer_capture_owner->Pump(g_text_input_owner != nullptr &&
-                                     g_text_input_owner->active())) {
-    fprintf(stderr, "  [input] SDL pointer capture state update failed\n");
+  SDL_PumpEvents();
+  const bool relative_at_pump =
+      SDL_GetWindowRelativeMouseMode(g_state.sdl_window);
+  if (g_pointer_capture_owner != nullptr) {
+    g_pointer_capture_owner->BeginEventBatch();
+    g_pointer_capture_owner->Pump(g_text_input_owner != nullptr &&
+                                  g_text_input_owner->active());
   }
   platform::PlatformEvent pending_motion{};
   bool has_pending_motion = false;
@@ -2285,7 +2292,6 @@ bool PumpEvents() {
   };
 
   SDL_Event event;
-  SDL_PumpEvents();
   while (SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_EVENT_FIRST,
                         SDL_EVENT_LAST) > 0) {
     if (event.type != SDL_EVENT_MOUSE_MOTION) {
@@ -2298,6 +2304,13 @@ bool PumpEvents() {
                                  event.type <= SDL_EVENT_WINDOW_LAST;
     if (is_window_event &&
         event.window.windowID != SDL_GetWindowID(g_state.sdl_window)) {
+      continue;
+    }
+    const bool mouse_event = event.type == SDL_EVENT_MOUSE_MOTION ||
+                             event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+                             event.type == SDL_EVENT_MOUSE_BUTTON_UP ||
+                             event.type == SDL_EVENT_MOUSE_WHEEL;
+    if (mouse_event && SDL_GetWindowFromEvent(&event) != g_state.sdl_window) {
       continue;
     }
     if (event.type == SDL_EVENT_QUIT) {
@@ -2348,10 +2361,11 @@ bool PumpEvents() {
 
     const bool fullscreen_shortcut = HandleFullscreenShortcut(event);
     platform::PlatformEvent platform_event;
-    const bool converted =
-        platform::ConvertSdlEvent(
-            g_state.sdl_window, event, &platform_event,
-            SDL_GetWindowRelativeMouseMode(g_state.sdl_window));
+    const bool converted = platform::ConvertSdlEvent(
+        g_state.sdl_window, event, &platform_event, relative_at_pump);
+    if (converted && mouse_event && g_pointer_capture_owner) {
+      g_pointer_capture_owner->PrepareMouseEvent(platform_event);
+    }
     if (is_window_event && g_window_surface_lifecycle.active()) {
       int pixel_width = 0;
       int pixel_height = 0;
@@ -2445,20 +2459,21 @@ bool PumpEvents() {
       fprintf(stderr,
               "  [input] SDL shift-lock pointer capture update failed\n");
     }
-    if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
-         event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
-        event.button.button == SDL_BUTTON_RIGHT &&
-        event.button.windowID == SDL_GetWindowID(g_state.sdl_window) &&
-        g_pointer_capture_owner != nullptr &&
-        !g_pointer_capture_owner->OnRightButton(
-            event.button.down,
-            g_text_input_owner != nullptr && g_text_input_owner->active(),
-            PointerPosition{event.button.x, event.button.y})) {
-      fprintf(stderr,
-              "  [input] SDL right-button pointer capture update failed\n");
+    if (const auto* button =
+            std::get_if<platform::MouseButtonEvent>(&platform_event.payload);
+        converted && button && button->button == SDL_BUTTON_RIGHT &&
+        g_pointer_capture_owner) {
+      g_pointer_capture_owner->OnRightButton(
+          button->pressed,
+          g_text_input_owner != nullptr && g_text_input_owner->active(),
+          PointerPosition{button->x, button->y});
     }
   }
   flush_motion();
+  if (g_pointer_capture_owner && !g_pointer_capture_owner->EndEventBatch()) {
+    fprintf(stderr, "  [input] SDL pointer capture update failed: %s\n",
+            SDL_GetError());
+  }
   MaybePersistWindowState();
   MaybeRecoverVulkanSurface();
   MaybeReportVulkanPresentStall();

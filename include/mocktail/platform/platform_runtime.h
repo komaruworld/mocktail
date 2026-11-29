@@ -162,6 +162,7 @@ struct MouseButtonEvent {
   float x = 0.0f;
   float y = 0.0f;
   bool relative_mode = false;
+  bool use_capture_anchor = false;
 };
 
 struct MouseWheelEvent {

@@ -1,4 +1,6 @@
-#include "window/window_pointer_capture_owner.h"
+#include "window/window.h"
+
+#include "runtime/roblox_input_router.h"
 
 #include <gtest/gtest.h>
 
@@ -9,7 +11,9 @@
 
 #include <SDL3/SDL.h>
 #include <X11/Xlib.h>
+#include <X11/keysym.h>
 #include <X11/extensions/XTest.h>
+#undef Status
 
 namespace mocktail::window {
 namespace {
@@ -21,9 +25,9 @@ class WindowPointerCaptureSdlTest : public testing::Test {
     if (isolated == nullptr || std::string_view(isolated) != "1") {
       GTEST_SKIP() << "Run through run_xvfb_pointer_test.py";
     }
-    ASSERT_TRUE(SDL_Init(SDL_INIT_VIDEO)) << SDL_GetError();
-    initialized_ = true;
-    window_ = SDL_CreateWindow("Mocktail pointer regression", 800, 600, 0);
+    ASSERT_TRUE(Init(800, 600, "Mocktail pointer regression"))
+        << SDL_GetError();
+    window_ = static_cast<SDL_Window*>(GetBackendWindow());
     ASSERT_NE(window_, nullptr) << SDL_GetError();
     ASSERT_TRUE(SDL_SetWindowPosition(window_, 200, 100)) << SDL_GetError();
     display_ = XOpenDisplay(nullptr);
@@ -43,24 +47,58 @@ class WindowPointerCaptureSdlTest : public testing::Test {
     }
     ASSERT_EQ(SDL_GetKeyboardFocus(), window_);
     SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
-    backend_ = std::make_unique<SdlPointerCaptureBackend>(window_);
-    owner_ = std::make_unique<WindowPointerCaptureOwner>(backend_.get());
-    ASSERT_TRUE(owner_->RegisterQuery(Query, this));
-    ASSERT_TRUE(owner_->Pump(false));
+    runtime::RobloxInputSink sink{};
+    sink.context = this;
+    sink.mouse_move = [](void* context, float x, float y, float, float) {
+      static_cast<WindowPointerCaptureSdlTest*>(context)->last_move_ = {x, y};
+      return Status::Ok();
+    };
+    sink.mouse_button = [](void* context, float x, float y, bool down,
+                           int32_t button) {
+      auto& test = *static_cast<WindowPointerCaptureSdlTest*>(context);
+      if (button == 1 && down) {
+        test.last_press_ = PointerPosition{x, y};
+        SDL_GetMouseState(&test.cached_at_press_.x, &test.cached_at_press_.y);
+        ++test.presses_;
+      } else if (button == 1) {
+        test.last_release_ = {x, y};
+        ++test.releases_;
+      } else if (button == 0 && down) {
+        test.left_press_ = {x, y};
+      }
+      return Status::Ok();
+    };
+    sink.mouse_wheel = [](void* context, float x, float y, float) {
+      static_cast<WindowPointerCaptureSdlTest*>(context)->wheel_position_ = {x,
+                                                                             y};
+      return Status::Ok();
+    };
+    router_ = std::make_unique<runtime::RobloxInputRouter>(sink);
+    const auto viewport = GetWindowViewportSnapshot();
+    ASSERT_TRUE(router_
+                    ->Activate({viewport.logical_width, viewport.logical_height,
+                                viewport.pixel_width, viewport.pixel_height,
+                                viewport.dpi_scale},
+                               true)
+                    .ok());
+    ASSERT_TRUE(SetPlatformEventObserver(
+        [](void* context, const platform::PlatformEvent& event) {
+          static_cast<runtime::RobloxInputRouter*>(context)->HandleEvent(event);
+        },
+        router_.get()));
+    ASSERT_TRUE(SetMouseLockQueryCallback(Query, this));
+    ASSERT_TRUE(PumpEvents());
     ExpectPosition(300, 200);
   }
 
   void TearDown() override {
-    owner_.reset();
-    backend_.reset();
     if (display_ != nullptr) {
       XTestFakeButtonEvent(display_, 3, False, 0);
       if (foreign_window_ != 0) XDestroyWindow(display_, foreign_window_);
       XSync(display_, False);
       XCloseDisplay(display_);
     }
-    if (window_ != nullptr) SDL_DestroyWindow(window_);
-    if (initialized_) SDL_Quit();
+    if (window_ != nullptr) Shutdown();
   }
 
   static bool Query(void* context, bool* locked) {
@@ -79,36 +117,18 @@ class WindowPointerCaptureSdlTest : public testing::Test {
   void Pump(bool dispatch = true) {
     XSync(display_, False);
     SDL_Delay(30);
-    SDL_PumpEvents();
-    if (dispatch) Dispatch();
+    if (dispatch) {
+      ASSERT_TRUE(PumpEvents());
+    } else {
+      SDL_PumpEvents();
+    }
   }
 
-  void Dispatch() {
-    SDL_Event event;
-    const SDL_WindowID id = SDL_GetWindowID(window_);
-    while (SDL_PeepEvents(&event, 1, SDL_GETEVENT,
-                          SDL_EVENT_FIRST, SDL_EVENT_LAST) > 0) {
-      if (event.type == SDL_EVENT_WINDOW_FOCUS_LOST && event.window.windowID == id) {
-        EXPECT_TRUE(owner_->OnFocusLost());
-      }
-      if (event.type == SDL_EVENT_WINDOW_FOCUS_GAINED && event.window.windowID == id) {
-        EXPECT_TRUE(owner_->OnFocusGained(false));
-      }
-      if ((event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
-           event.type == SDL_EVENT_MOUSE_BUTTON_UP) &&
-          event.button.windowID == id && event.button.button == SDL_BUTTON_RIGHT) {
-        std::optional<PointerPosition> position;
-        if (event.button.down) {
-          position = PointerPosition{event.button.x, event.button.y};
-          last_press_ = position;
-          SDL_GetMouseState(&cached_at_press_.x, &cached_at_press_.y);
-          ++presses_;
-        } else {
-          ++releases_;
-        }
-        EXPECT_TRUE(owner_->OnRightButton(event.button.down, false, position));
-      }
-    }
+  void PressShift() {
+    const auto shift = XKeysymToKeycode(display_, XK_Shift_L);
+    ASSERT_NE(XTestFakeKeyEvent(display_, shift, True, 0), 0);
+    ASSERT_NE(XTestFakeKeyEvent(display_, shift, False, 0), 0);
+    Pump();
   }
 
   void ExpectPosition(float x, float y) {
@@ -124,7 +144,6 @@ class WindowPointerCaptureSdlTest : public testing::Test {
     QueueRightButton(true);
     Pump();
     ASSERT_EQ(presses_, 1);
-    ASSERT_TRUE(owner_->captured());
     ASSERT_TRUE(SDL_GetWindowRelativeMouseMode(window_));
   }
 
@@ -138,14 +157,16 @@ class WindowPointerCaptureSdlTest : public testing::Test {
   Display* display_ = nullptr;
   Window window_id_ = 0;
   Window foreign_window_ = 0;
-  bool initialized_ = false;
   bool native_lock_ = false;
   int presses_ = 0;
   int releases_ = 0;
   std::optional<PointerPosition> last_press_;
   PointerPosition cached_at_press_;
-  std::unique_ptr<SdlPointerCaptureBackend> backend_;
-  std::unique_ptr<WindowPointerCaptureOwner> owner_;
+  PointerPosition last_move_;
+  PointerPosition last_release_;
+  PointerPosition left_press_;
+  PointerPosition wheel_position_;
+  std::unique_ptr<runtime::RobloxInputRouter> router_;
 };
 
 TEST_F(WindowPointerCaptureSdlTest, RestoresTheRightButtonPressPosition) {
@@ -166,11 +187,67 @@ TEST_F(WindowPointerCaptureSdlTest, IgnoresLaterMotionInTheSameEventBatch) {
   EXPECT_FLOAT_EQ(last_press_->x, 100);
   EXPECT_FLOAT_EQ(last_press_->y, 100);
   ASSERT_GT(cached_at_press_.x, 800);
-  ASSERT_TRUE(owner_->captured());
+  ASSERT_TRUE(SDL_GetWindowRelativeMouseMode(window_));
   QueueMotion(500, 400);
   Pump();
   ReleaseRightDrag();
   ExpectPosition(300, 200);
+}
+
+TEST_F(WindowPointerCaptureSdlTest, EntireDragInOnePumpRestoresPressPosition) {
+  QueueRightButton(true);
+  QueueMotion(2800, 300);
+  QueueRightButton(false);
+  Pump();
+
+  ASSERT_EQ(presses_, 1);
+  ASSERT_EQ(releases_, 1);
+  EXPECT_FALSE(SDL_GetWindowRelativeMouseMode(window_));
+  EXPECT_FLOAT_EQ(last_release_.x, 100);
+  EXPECT_FLOAT_EQ(last_release_.y, 100);
+  ExpectPosition(300, 200);
+}
+
+TEST_F(WindowPointerCaptureSdlTest,
+       RapidRightClickKeepsDesktopAndGameAtDragStart) {
+  BeginRightDrag();
+  ASSERT_NE(XTestFakeRelativeMotionEvent(display_, 450, 120, 0), 0);
+  Pump();
+  EXPECT_FLOAT_EQ(last_move_.x, 550);
+  QueueRightButton(false);
+  QueueRightButton(true);
+  QueueRightButton(false);
+  Pump();
+
+  ASSERT_EQ(presses_, 2);
+  ASSERT_EQ(releases_, 2);
+  ASSERT_TRUE(last_press_);
+  EXPECT_FLOAT_EQ(last_press_->x, 100);
+  EXPECT_FLOAT_EQ(last_press_->y, 100);
+  EXPECT_FLOAT_EQ(last_release_.x, 100);
+  EXPECT_FLOAT_EQ(last_release_.y, 100);
+  ExpectPosition(300, 200);
+}
+
+TEST_F(WindowPointerCaptureSdlTest,
+       MotionAfterReleaseMovesTheNextClickFromDragStart) {
+  BeginRightDrag();
+  ASSERT_NE(XTestFakeRelativeMotionEvent(display_, 450, 120, 0), 0);
+  QueueRightButton(false);
+  ASSERT_NE(XTestFakeRelativeMotionEvent(display_, 15, 7, 0), 0);
+  ASSERT_NE(XTestFakeButtonEvent(display_, 4, True, 0), 0);
+  ASSERT_NE(XTestFakeButtonEvent(display_, 4, False, 0), 0);
+  ASSERT_NE(XTestFakeButtonEvent(display_, 1, True, 0), 0);
+  ASSERT_NE(XTestFakeButtonEvent(display_, 1, False, 0), 0);
+  Pump();
+
+  EXPECT_FLOAT_EQ(last_release_.x, 100);
+  EXPECT_FLOAT_EQ(last_release_.y, 100);
+  EXPECT_FLOAT_EQ(wheel_position_.x, 115);
+  EXPECT_FLOAT_EQ(wheel_position_.y, 107);
+  EXPECT_FLOAT_EQ(left_press_.x, 115);
+  EXPECT_FLOAT_EQ(left_press_.y, 107);
+  ExpectPosition(315, 207);
 }
 
 TEST_F(WindowPointerCaptureSdlTest, FocusLossDoesNotWarpToTheOldWindow) {
@@ -185,19 +262,18 @@ TEST_F(WindowPointerCaptureSdlTest, FocusLossDoesNotWarpToTheOldWindow) {
   QueueMotion(2300, 400);
   Pump(false);
   ExpectPosition(2300, 400);
-  Dispatch();
-  EXPECT_FALSE(owner_->captured());
+  ASSERT_TRUE(PumpEvents());
   EXPECT_FALSE(SDL_GetWindowRelativeMouseMode(window_));
   ExpectPosition(2300, 400);
 }
 
 TEST_F(WindowPointerCaptureSdlTest, ShiftUnlockCentersTheNextRightClick) {
   native_lock_ = true;
-  ASSERT_TRUE(owner_->OnShiftKeyPressed(false));
+  PressShift();
   QueueMotion(500, 400);
   Pump();
   native_lock_ = false;
-  ASSERT_TRUE(owner_->OnShiftKeyPressed(false));
+  PressShift();
   ExpectPosition(600, 400);
 
   BeginRightDrag();
@@ -210,13 +286,12 @@ TEST_F(WindowPointerCaptureSdlTest, ShiftUnlockCentersTheNextRightClick) {
 
 TEST_F(WindowPointerCaptureSdlTest, NativeLockUsesCurrentCenterAfterResizeAndRightDrag) {
   native_lock_ = true;
-  ASSERT_TRUE(owner_->Pump(false));
-  ASSERT_TRUE(owner_->captured());
+  ASSERT_TRUE(PumpEvents());
+  ASSERT_TRUE(SDL_GetWindowRelativeMouseMode(window_));
   QueueMotion(500, 400);
   Pump();
   BeginRightDrag();
   ReleaseRightDrag();
-  EXPECT_TRUE(owner_->captured());
   EXPECT_TRUE(SDL_GetWindowRelativeMouseMode(window_));
   ASSERT_TRUE(SDL_SetWindowSize(window_, 600, 400));
   ASSERT_TRUE(SDL_SyncWindow(window_));
@@ -227,29 +302,35 @@ TEST_F(WindowPointerCaptureSdlTest, NativeLockUsesCurrentCenterAfterResizeAndRig
   ASSERT_EQ(height, 400);
   ASSERT_TRUE(SDL_GetWindowPosition(window_, &x, &y));
   native_lock_ = false;
-  ASSERT_TRUE(owner_->Pump(false));
-  EXPECT_FALSE(owner_->captured());
+  ASSERT_TRUE(PumpEvents());
+  EXPECT_FALSE(SDL_GetWindowRelativeMouseMode(window_));
   ExpectPosition(x + width / 2, y + height / 2);
 }
 
 TEST_F(WindowPointerCaptureSdlTest, ShiftLockTakingOverRightDragReleasesAtCenter) {
   BeginRightDrag();
   native_lock_ = true;
-  ASSERT_TRUE(owner_->OnShiftKeyPressed(false));
+  PressShift();
   ReleaseRightDrag();
-  ASSERT_TRUE(owner_->captured());
+  ASSERT_TRUE(SDL_GetWindowRelativeMouseMode(window_));
   native_lock_ = false;
-  ASSERT_TRUE(owner_->Pump(false));
+  ASSERT_TRUE(PumpEvents());
   ExpectPosition(600, 400);
 }
 
 TEST_F(WindowPointerCaptureSdlTest, RightDragRestoresPressWhenNativeUnlockIsDelayed) {
   BeginRightDrag();
+  ASSERT_NE(XTestFakeRelativeMotionEvent(display_, 300, 0, 0), 0);
   native_lock_ = true;
   ReleaseRightDrag();
-  ASSERT_TRUE(owner_->captured());
+  ASSERT_TRUE(SDL_GetWindowRelativeMouseMode(window_));
+  EXPECT_FLOAT_EQ(last_release_.x, 100);
+  ASSERT_NE(XTestFakeRelativeMotionEvent(display_, 10, 0, 0), 0);
+  Pump();
+  EXPECT_FLOAT_EQ(last_move_.x, 410);
   native_lock_ = false;
-  ASSERT_TRUE(owner_->Pump(false));
+  ASSERT_TRUE(PumpEvents());
+  EXPECT_FLOAT_EQ(last_move_.x, 100);
   ExpectPosition(300, 200);
 }
 
