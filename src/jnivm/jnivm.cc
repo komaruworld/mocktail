@@ -2316,6 +2316,11 @@ constexpr char kRobloxShowKeyboardSignature[] =
     "(JZ[BLcom/roblox/engine/jni/model/NativeTextBoxInfo;)V";
 constexpr char kRobloxLegacyTextBoxInfoConstructor[] = "(FFFFFZIIIIIIZZ)V";
 constexpr char kRobloxTextBoxInfoConstructor[] = "(FFFFFZIIIIIIZZZ)V";
+// Roblox 2.742+ appends four trailing floats after `editable`. Mocktail does
+// not consume them yet, but the leading arguments keep the same layout, so the
+// geometry must still be captured or the focused TextBox renders no text.
+constexpr char kRobloxExtendedTextBoxInfoConstructor[] =
+    "(FFFFFZIIIIIIZZZFFFF)V";
 
 bool IsRobloxTextBoxInfoConstructor(jmethodID method_id) {
   if (std::strcmp(MethodName(method_id), "<init>") != 0) {
@@ -2323,12 +2328,14 @@ bool IsRobloxTextBoxInfoConstructor(jmethodID method_id) {
   }
   const char* signature = MethodSignature(method_id);
   return std::strcmp(signature, kRobloxLegacyTextBoxInfoConstructor) == 0 ||
-         std::strcmp(signature, kRobloxTextBoxInfoConstructor) == 0;
+         std::strcmp(signature, kRobloxTextBoxInfoConstructor) == 0 ||
+         std::strcmp(signature, kRobloxExtendedTextBoxInfoConstructor) == 0;
 }
 
 bool HasRobloxTextBoxEditableArgument(jmethodID method_id) {
-  return std::strcmp(MethodSignature(method_id),
-                     kRobloxTextBoxInfoConstructor) == 0;
+  const char* signature = MethodSignature(method_id);
+  return std::strcmp(signature, kRobloxTextBoxInfoConstructor) == 0 ||
+         std::strcmp(signature, kRobloxExtendedTextBoxInfoConstructor) == 0;
 }
 
 void ClearSensitiveString(std::string* value) {

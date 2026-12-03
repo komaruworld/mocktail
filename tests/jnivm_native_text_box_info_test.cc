@@ -100,6 +100,37 @@ TEST(JniVmNativeTextBoxInfoTest, DirectAndArrayConstructorsPreserveGeometry) {
   ExpectGeometry(env, cls, array);
 }
 
+// Roblox 2.742+ appends four floats after `editable`. The leading layout is
+// unchanged, so geometry must still be captured; otherwise focused TextBoxes
+// report 0x0 and the host overlay draws no text.
+TEST(JniVmNativeTextBoxInfoTest, ExtendedConstructorPreservesGeometry) {
+  constexpr char kExtendedConstructor[] = "(FFFFFZIIIIIIZZZFFFF)V";
+  VM vm;
+  JNIEnv* env = vm.GetJNIEnv();
+  jclass cls = env->FindClass(kInfoClass);
+  ASSERT_NE(cls, nullptr);
+  jmethodID constructor =
+      env->GetMethodID(cls, "<init>", kExtendedConstructor);
+  ASSERT_NE(constructor, nullptr);
+
+  jobject direct = env->NewObject(cls, constructor, 11.5, 22.5, 333.0, 44.0,
+                                  18.0, JNI_TRUE, 1, 2, 0x123456, 4, 6, 7,
+                                  JNI_TRUE, JNI_FALSE, JNI_TRUE, 1.0, 2.0, 3.0,
+                                  4.0);
+  ASSERT_NE(direct, nullptr);
+  ExpectGeometry(env, cls, direct);
+
+  jvalue args[19]{};
+  FillArguments(args);
+  args[15].f = 1.0F;
+  args[16].f = 2.0F;
+  args[17].f = 3.0F;
+  args[18].f = 4.0F;
+  jobject array = env->NewObjectA(cls, constructor, args);
+  ASSERT_NE(array, nullptr);
+  ExpectGeometry(env, cls, array);
+}
+
 TEST(JniVmNativeTextBoxInfoTest, CopyConstructorPreservesEveryTypedField) {
   VM vm;
   JNIEnv* env = vm.GetJNIEnv();
