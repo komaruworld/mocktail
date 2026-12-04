@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <dlfcn.h>
 #include <pthread.h>
 
 #include <atomic>
@@ -328,6 +329,13 @@ class DecodeWorkerPool {
   }
 
   void RunWorker() {
+    (void)pthread_setname_np(pthread_self(), "ETC2Decode");
+    using ApplyBackgroundFn = void (*)();
+    static const auto apply_background = reinterpret_cast<ApplyBackgroundFn>(
+        dlsym(RTLD_DEFAULT, "mocktail_thread_policy_apply_background"));
+    if (apply_background != nullptr) {
+      apply_background();
+    }
     for (;;) {
       DecodeBandQueue* queue;
       {

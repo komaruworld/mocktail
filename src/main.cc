@@ -17,7 +17,11 @@
 
 #include "compat/elf_build_id.h"
 #include "compat/host_abi_profile.h"
+#include "compat/bionic_prctl_runtime.h"
+#include "compat/bionic_pthread_create_runtime.h"
 #include "compat/payload_compatibility.h"
+#include "compat/thread_scheduling_policy.h"
+#include <sys/prctl.h>
 #include "legacy/legacy_runtime.h"
 #include "libc_shim/libc_shim.h"
 #include "mocktail/audio/fmod_jni_audio_bridge.h"
@@ -58,6 +62,10 @@
 #include "window/window.h"
 
 namespace {
+
+void ObserveGuestThreadName(const char* name) noexcept {
+  mocktail::compat::ApplyThreadPolicyForName(name != nullptr ? name : "");
+}
 
 struct AndroidWindowBridgeContext {};
 
@@ -262,10 +270,27 @@ int main(int argc, char* argv[]) {
   }
   // Normalize inherited process state before bootstrap or helpers can create
   // threads. Keep research/canary resource limits under their caller's control.
-  const std::string process_launch_diagnostics =
+  std::string process_launch_diagnostics =
       command_line.options.mode == mocktail::runtime::CommandMode::kRun
           ? mocktail::runtime::ApplyInteractiveProcessLaunchPolicy()
           : std::string{};
+  if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
+    process_launch_diagnostics +=
+        mocktail::compat::InitializeThreadSchedulingPolicy();
+    mocktail::compat::ConfigureBionicPrctlThreadNameObserver(
+        ObserveGuestThreadName);
+    cpu_set_t default_guest_mask;
+    if (mocktail::compat::GetDefaultGuestCpuAffinity(&default_guest_mask)) {
+      mocktail::compat::ConfigureBionicPthreadDefaultCpuAffinity(
+          &default_guest_mask);
+    }
+    mocktail::compat::ApplyThreadRole(mocktail::compat::ThreadRole::kLatency);
+    const long active_slack = ::prctl(PR_GET_TIMERSLACK, 0, 0, 0, 0);
+    if (active_slack >= 0) {
+      process_launch_diagnostics += "  [thread-policy] main timerslack_ns=" +
+                                    std::to_string(active_slack) + '\n';
+    }
+  }
   std::string command_line_error;
   if (!mocktail::runtime::ApplySupportedLaunchPolicy(
           command_line.options.mode == mocktail::runtime::CommandMode::kRun,
@@ -1115,6 +1140,8 @@ int main(int argc, char* argv[]) {
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
     mocktail::runtime::LogProcessDiagnostics(
         mocktail::runtime::ProcessDiagnosticStage::kShutdown);
+    std::cout << mocktail::compat::FormatThreadSchedulingSummary()
+              << std::flush;
     std::cerr << "[diagnostic] native runtime exit_status=" << runtime_status
               << '\n';
   }
