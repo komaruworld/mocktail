@@ -7,6 +7,10 @@
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#if defined(__x86_64__) || defined(__i386__)
+#include <emmintrin.h>
+#endif
+
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -27,6 +31,34 @@ std::atomic<void*> g_current_jni_env_for_publish{nullptr};
 namespace {
 
 std::atomic<bool> g_legacy_bionic_diagnostics_enabled{false};
+std::atomic<int> g_normal_mutex_spin_enabled{-1};
+
+constexpr long kNormalMutexSpinMinLogicalCpus = 6;
+constexpr int kNormalMutexMaxSpins = 40;
+constexpr int kSpinLockMaxSpins = 64;
+
+inline void mocktail_cpu_relax() {
+#if defined(__x86_64__) || defined(__i386__)
+  _mm_pause();
+#elif defined(__aarch64__)
+  asm volatile("yield" ::: "memory");
+#else
+  asm volatile("" ::: "memory");
+#endif
+}
+
+bool mocktail_should_spin_normal_mutex() {
+  int cached = g_normal_mutex_spin_enabled.load(std::memory_order_relaxed);
+  if (__builtin_expect(cached >= 0, 1)) {
+    return cached != 0;
+  }
+  const long cpus = ::sysconf(_SC_NPROCESSORS_ONLN);
+  const int enabled =
+      mocktail::compat::BionicNormalMutexSpinEnabledForCpuCount(cpus) ? 1 : 0;
+  g_normal_mutex_spin_enabled.compare_exchange_strong(
+      cached, enabled, std::memory_order_relaxed, std::memory_order_relaxed);
+  return g_normal_mutex_spin_enabled.load(std::memory_order_relaxed) != 0;
+}
 
 const char* EnvironmentOr(const char* name, const char* fallback) {
   const char* value = std::getenv(name);
@@ -86,6 +118,20 @@ namespace mocktail::compat {
 
 void SetLegacyBionicDiagnosticsEnabled(bool enabled) {
   g_legacy_bionic_diagnostics_enabled.store(enabled, std::memory_order_release);
+}
+
+bool BionicNormalMutexSpinEnabledForCpuCount(long logical_cpu_count) {
+  return logical_cpu_count >= kNormalMutexSpinMinLogicalCpus;
+}
+
+void SetBionicNormalMutexSpinCpuCountOverrideForTesting(long logical_cpu_count) {
+  if (logical_cpu_count <= 0) {
+    g_normal_mutex_spin_enabled.store(-1, std::memory_order_release);
+    return;
+  }
+  g_normal_mutex_spin_enabled.store(
+      BionicNormalMutexSpinEnabledForCpuCount(logical_cpu_count) ? 1 : 0,
+      std::memory_order_release);
 }
 
 }  // namespace mocktail::compat
@@ -408,9 +454,24 @@ int mocktail_bionic_normal_mutex_lock(pthread_mutex_t* mutex, uint16_t shared) {
   if (mocktail_bionic_normal_mutex_trylock(state, shared) == 0) {
     return 0;
   }
-  // Park on the guest word. Do not CAS-spin: this host has four threads and
-  // a spinning locker steals a worker/render core.
   const uint16_t unlocked = static_cast<uint16_t>(shared | kBionicMutexUnlocked);
+  // On 6+ logical CPU hosts, do a short bounded read-only TTAS spin with
+  // PAUSE before parking in the kernel futex. On smaller hosts (< 6 CPUs),
+  // park immediately to avoid starving worker/render cores.
+  if (mocktail_should_spin_normal_mutex()) {
+    const uint16_t locked =
+        static_cast<uint16_t>(shared | kBionicMutexLockedUncontended);
+    for (int spin = 0; spin < kNormalMutexMaxSpins; ++spin) {
+      if (__atomic_load_n(state, __ATOMIC_RELAXED) == unlocked) {
+        uint16_t old_state = unlocked;
+        if (__atomic_compare_exchange_n(state, &old_state, locked, false,
+                                        __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+          return 0;
+        }
+      }
+      mocktail_cpu_relax();
+    }
+  }
   const uint16_t contended =
       static_cast<uint16_t>(shared | kBionicMutexLockedContended);
   for (;;) {
@@ -999,6 +1060,18 @@ int mocktail_pthread_spin_lock(pthread_spinlock_t* lock) {
     return 0;
   }
   int* word = mocktail_spin_word(lock);
+  for (int spin = 0; spin < kSpinLockMaxSpins; ++spin) {
+    if (__atomic_load_n(word, __ATOMIC_RELAXED) ==
+        static_cast<int>(kSpinUnlocked)) {
+      int old_value = static_cast<int>(kSpinUnlocked);
+      if (__atomic_compare_exchange_n(word, &old_value,
+                                      static_cast<int>(kSpinLocked), false,
+                                      __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        return 0;
+      }
+    }
+    mocktail_cpu_relax();
+  }
   for (;;) {
     const int old_value = __atomic_exchange_n(
         word, static_cast<int>(kSpinContended), __ATOMIC_ACQUIRE);

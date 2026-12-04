@@ -20,10 +20,19 @@ class HttpClientSpinRateLimiter {
   std::uint64_t checkpoint_ns_ = 0;
 };
 
+extern thread_local std::uint8_t g_http_client_thread_state;
+
+void ApplyHttpClientSpinGuardSlow();
+
 // Called after a successful Bionic mutex unlock. Only a thread named exactly
 // "HttpClient" is rate-limited, and only when it completes mutex batches
 // faster than the cooperative one-millisecond interval.
-void ApplyHttpClientSpinGuard();
+inline void ApplyHttpClientSpinGuard() {
+  if (__builtin_expect(g_http_client_thread_state == 1, 1)) {
+    return;
+  }
+  ApplyHttpClientSpinGuardSlow();
+}
 
 }  // namespace compat
 }  // namespace mocktail

@@ -8,32 +8,34 @@
 
 namespace mocktail {
 namespace compat {
+
+thread_local std::uint8_t g_http_client_thread_state = 0;  // 0 = unchecked, 1 = not_http, 2 = is_http
+
 namespace {
 
 struct ThreadSpinState {
   HttpClientSpinRateLimiter limiter;
-  uint8_t checked_state = 0;  // 0 = unchecked, 1 = not_http, 2 = is_http
   uint8_t retries_remaining = 8;
 };
 
 thread_local ThreadSpinState g_thread_spin_state;
 
 bool IsHttpClientThread(ThreadSpinState* state) {
-  if (__builtin_expect(state->checked_state == 1, 1)) {
+  if (__builtin_expect(g_http_client_thread_state == 1, 1)) {
     return false;
   }
-  if (__builtin_expect(state->checked_state == 2, 0)) {
+  if (__builtin_expect(g_http_client_thread_state == 2, 0)) {
     return true;
   }
 
   char thread_name[16]{};
   if (pthread_getname_np(pthread_self(), thread_name, sizeof(thread_name)) == 0) {
     if (std::strcmp(thread_name, "HttpClient") == 0) {
-      state->checked_state = 2;
+      g_http_client_thread_state = 2;
       return true;
     }
     if (thread_name[0] != '\0') {
-      state->checked_state = 1;
+      g_http_client_thread_state = 1;
       return false;
     }
   }
@@ -41,7 +43,7 @@ bool IsHttpClientThread(ThreadSpinState* state) {
   if (state->retries_remaining > 0) {
     --state->retries_remaining;
   } else {
-    state->checked_state = 1;
+    g_http_client_thread_state = 1;
   }
   return false;
 }
@@ -87,7 +89,7 @@ std::uint64_t HttpClientSpinRateLimiter::Observe(std::uint64_t now_ns) {
   return pause_ns;
 }
 
-void ApplyHttpClientSpinGuard() {
+void ApplyHttpClientSpinGuardSlow() {
   ThreadSpinState* state = &g_thread_spin_state;
   if (!IsHttpClientThread(state)) {
     return;

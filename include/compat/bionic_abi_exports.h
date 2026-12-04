@@ -27,6 +27,14 @@ namespace mocktail::compat {
 // to enable it.
 void SetLegacyBionicDiagnosticsEnabled(bool enabled);
 
+// Returns whether bounded TTAS spinning is enabled for Bionic normal mutexes
+// on a host with the given online logical CPU count.
+bool BionicNormalMutexSpinEnabledForCpuCount(long logical_cpu_count);
+
+// Test helper: forces the logical CPU count used to gate normal-mutex
+// spinning when positive, or restores automatic sysconf detection when <= 0.
+void SetBionicNormalMutexSpinCpuCountOverrideForTesting(long logical_cpu_count);
+
 }  // namespace mocktail::compat
 
 // Bionic x86-64 defines pthread_mutexattr_t as an eight-byte long. Keep that

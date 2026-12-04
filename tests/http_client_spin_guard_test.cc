@@ -51,7 +51,8 @@ TEST(HttpClientSpinGuardTest, ResetsAfterClockDiscontinuity) {
 
 TEST(HttpClientSpinGuardTest, ThrottlesOnlyAfterFastHttpClientBatches) {
   std::chrono::nanoseconds elapsed{};
-  std::thread worker([&elapsed]() {
+  std::uint8_t state_after = 0;
+  std::thread worker([&elapsed, &state_after]() {
     ASSERT_EQ(pthread_setname_np(pthread_self(), "HttpClient"), 0);
     const auto started = std::chrono::steady_clock::now();
     for (std::uint32_t operation = 0;
@@ -59,6 +60,7 @@ TEST(HttpClientSpinGuardTest, ThrottlesOnlyAfterFastHttpClientBatches) {
       ApplyHttpClientSpinGuard();
     }
     elapsed = std::chrono::steady_clock::now() - started;
+    state_after = g_http_client_thread_state;
   });
   worker.join();
 
@@ -66,6 +68,30 @@ TEST(HttpClientSpinGuardTest, ThrottlesOnlyAfterFastHttpClientBatches) {
   // until the one-millisecond cooperative interval, with generous tolerance
   // for clock and syscall granularity.
   EXPECT_GE(elapsed, std::chrono::microseconds(500));
+  EXPECT_EQ(2U, state_after);
+}
+
+TEST(HttpClientSpinGuardTest, FastPathCachesNonHttpClientThreadState) {
+  std::uint8_t state_before = 0;
+  std::uint8_t state_after = 0;
+  std::chrono::nanoseconds elapsed{};
+  std::thread worker([&]() {
+    ASSERT_EQ(pthread_setname_np(pthread_self(), "WorkerThread"), 0);
+    state_before = g_http_client_thread_state;
+    ApplyHttpClientSpinGuard();
+    state_after = g_http_client_thread_state;
+    const auto started = std::chrono::steady_clock::now();
+    for (std::uint32_t operation = 0;
+         operation < kHttpClientSpinBatchSize * 8; ++operation) {
+      ApplyHttpClientSpinGuard();
+    }
+    elapsed = std::chrono::steady_clock::now() - started;
+  });
+  worker.join();
+
+  EXPECT_EQ(0U, state_before);
+  EXPECT_EQ(1U, state_after);
+  EXPECT_LT(elapsed, std::chrono::milliseconds(5));
 }
 
 }  // namespace

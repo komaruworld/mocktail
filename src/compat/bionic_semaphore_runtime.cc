@@ -47,6 +47,26 @@ int SemDec(unsigned* count) {
   return SemValue(old_value);
 }
 
+int SemDecAfterWait(unsigned* count) {
+  unsigned old_value = __atomic_load_n(count, __ATOMIC_RELAXED);
+  unsigned new_value = 0;
+  do {
+    const int value = SemValue(old_value);
+    if (value < 0) {
+      return value;
+    }
+    // Keep the waiter-present sentinel (-1) when consuming the last visible
+    // token so any remaining parked waiters are still woken by future posts.
+    if (value <= 1) {
+      new_value = kSemMinusOne;
+    } else {
+      new_value = (old_value - kSemOne) & kSemValueMask;
+    }
+  } while (!__atomic_compare_exchange_n(count, &old_value, new_value, true,
+                                        __ATOMIC_SEQ_CST, __ATOMIC_RELAXED));
+  return SemValue(old_value);
+}
+
 int SemInc(unsigned* count) {
   unsigned old_value = __atomic_load_n(count, __ATOMIC_RELAXED);
   unsigned new_value = 0;
@@ -97,13 +117,17 @@ int mocktail_bionic_sem_wait(sem_t* semaphore) {
     return -1;
   }
   unsigned* count = SemCount(semaphore);
+  if (SemDec(count) > 0) {
+    return 0;
+  }
   for (;;) {
-    if (SemDec(count) > 0) {
+    (void)SemFutex(count, FUTEX_WAIT, kSemMinusOne);
+    const int acquired = SemDecAfterWait(count);
+    if (acquired > 0) {
+      if (acquired >= 2) {
+        (void)SemFutex(count, FUTEX_WAKE, 1u);
+      }
       return 0;
-    }
-    const int rc = SemFutex(count, FUTEX_WAIT, kSemMinusOne);
-    if (rc != 0 && errno == EINTR) {
-      continue;
     }
   }
 }
@@ -116,7 +140,7 @@ int mocktail_bionic_sem_post(sem_t* semaphore) {
   unsigned* count = SemCount(semaphore);
   const int old_value = SemInc(count);
   if (old_value < 0) {
-    (void)SemFutex(count, FUTEX_WAKE, static_cast<unsigned>(INT_MAX));
+    (void)SemFutex(count, FUTEX_WAKE, 1u);
   } else if (old_value == SEM_VALUE_MAX) {
     errno = EOVERFLOW;
     return -1;

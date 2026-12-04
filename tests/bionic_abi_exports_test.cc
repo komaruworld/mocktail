@@ -635,4 +635,95 @@ TEST(BionicAbiExportsTest, InvalidatesRemoteConditionCacheAcrossAddressReuse) {
   EXPECT_EQ(0, mocktail_pthread_mutex_destroy(&guest_mutex));
 }
 
+TEST(BionicAbiExportsTest, NormalMutexSpinGateRespectsLogicalCpuCount) {
+  EXPECT_FALSE(mocktail::compat::BionicNormalMutexSpinEnabledForCpuCount(1));
+  EXPECT_FALSE(mocktail::compat::BionicNormalMutexSpinEnabledForCpuCount(4));
+  EXPECT_FALSE(mocktail::compat::BionicNormalMutexSpinEnabledForCpuCount(5));
+  EXPECT_TRUE(mocktail::compat::BionicNormalMutexSpinEnabledForCpuCount(6));
+  EXPECT_TRUE(mocktail::compat::BionicNormalMutexSpinEnabledForCpuCount(8));
+  EXPECT_TRUE(mocktail::compat::BionicNormalMutexSpinEnabledForCpuCount(12));
+}
+
+TEST(BionicAbiExportsTest, NormalMutexContendedWorksWithSpinDisabledAndEnabled) {
+  for (long cpu_override : {4L, 12L}) {
+    mocktail::compat::SetBionicNormalMutexSpinCpuCountOverrideForTesting(
+        cpu_override);
+    pthread_mutex_t guest_mutex{};
+    ASSERT_EQ(0, mocktail_pthread_mutex_init(&guest_mutex, nullptr));
+
+    constexpr int kThreads = 4;
+    constexpr int kIters = 5000;
+    int shared_counter = 0;
+    std::vector<std::thread> workers;
+    workers.reserve(kThreads);
+    for (int t = 0; t < kThreads; ++t) {
+      workers.emplace_back([&] {
+        for (int i = 0; i < kIters; ++i) {
+          ASSERT_EQ(0, mocktail_pthread_mutex_lock(&guest_mutex));
+          ++shared_counter;
+          ASSERT_EQ(0, mocktail_pthread_mutex_unlock(&guest_mutex));
+        }
+      });
+    }
+    for (auto& w : workers) {
+      w.join();
+    }
+    EXPECT_EQ(kThreads * kIters, shared_counter);
+
+    // Verify spinning path falls back cleanly to futex wait on a long hold.
+    ASSERT_EQ(0, mocktail_pthread_mutex_lock(&guest_mutex));
+    std::atomic<bool> acquired{false};
+    std::thread waiter([&] {
+      EXPECT_EQ(0, mocktail_pthread_mutex_lock(&guest_mutex));
+      acquired.store(true, std::memory_order_release);
+      EXPECT_EQ(0, mocktail_pthread_mutex_unlock(&guest_mutex));
+    });
+    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+    EXPECT_FALSE(acquired.load(std::memory_order_acquire));
+    EXPECT_EQ(0, mocktail_pthread_mutex_unlock(&guest_mutex));
+    waiter.join();
+    EXPECT_TRUE(acquired.load(std::memory_order_acquire));
+    EXPECT_EQ(0, mocktail_pthread_mutex_destroy(&guest_mutex));
+  }
+  mocktail::compat::SetBionicNormalMutexSpinCpuCountOverrideForTesting(0);
+}
+
+TEST(BionicAbiExportsTest, SpinLockContendedAndLongHoldFallback) {
+  pthread_spinlock_t lock{};
+  ASSERT_EQ(0, mocktail_pthread_spin_init(&lock, 0));
+
+  constexpr int kThreads = 4;
+  constexpr int kIters = 5000;
+  int shared_counter = 0;
+  std::vector<std::thread> workers;
+  workers.reserve(kThreads);
+  for (int t = 0; t < kThreads; ++t) {
+    workers.emplace_back([&] {
+      for (int i = 0; i < kIters; ++i) {
+        ASSERT_EQ(0, mocktail_pthread_spin_lock(&lock));
+        ++shared_counter;
+        ASSERT_EQ(0, mocktail_pthread_spin_unlock(&lock));
+      }
+    });
+  }
+  for (auto& w : workers) {
+    w.join();
+  }
+  EXPECT_EQ(kThreads * kIters, shared_counter);
+
+  ASSERT_EQ(0, mocktail_pthread_spin_lock(&lock));
+  std::atomic<bool> acquired{false};
+  std::thread waiter([&] {
+    EXPECT_EQ(0, mocktail_pthread_spin_lock(&lock));
+    acquired.store(true, std::memory_order_release);
+    EXPECT_EQ(0, mocktail_pthread_spin_unlock(&lock));
+  });
+  std::this_thread::sleep_for(std::chrono::milliseconds(15));
+  EXPECT_FALSE(acquired.load(std::memory_order_acquire));
+  EXPECT_EQ(0, mocktail_pthread_spin_unlock(&lock));
+  waiter.join();
+  EXPECT_TRUE(acquired.load(std::memory_order_acquire));
+  EXPECT_EQ(0, mocktail_pthread_spin_destroy(&lock));
+}
+
 }  // namespace

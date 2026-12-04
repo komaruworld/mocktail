@@ -177,18 +177,33 @@ int mocktail_bionic_pthread_rwlock_unlock(pthread_rwlock_t* rwlock) {
       return EPERM;
     }
     __atomic_store_n(RwlockWriterTid(rwlock), 0, __ATOMIC_RELAXED);
-    old_state = __atomic_fetch_and(state, ~kRwlockWriterFlag, __ATOMIC_RELEASE);
-  } else if (OwnedByReaders(old_state)) {
-    old_state =
-        __atomic_fetch_sub(state, kRwlockReaderStep, __ATOMIC_RELEASE);
-    if ((old_state >> 2) != 1) {
-      return 0;
+    old_state = __atomic_fetch_and(
+        state, ~(kRwlockWriterFlag | kRwlockPendingMask), __ATOMIC_RELEASE);
+    if ((old_state & kRwlockPendingMask) != 0) {
+      (void)RwlockFutex(state, FUTEX_WAKE, INT_MAX);
     }
-  } else {
-    return EPERM;
+    return 0;
   }
-  (void)RwlockFutex(state, FUTEX_WAKE, INT_MAX);
-  return 0;
+  if (OwnedByReaders(old_state)) {
+    for (;;) {
+      if (!OwnedByReaders(old_state)) {
+        return EPERM;
+      }
+      int new_state = old_state - kRwlockReaderStep;
+      const bool is_last_reader = (old_state >> 2) == 1;
+      if (is_last_reader) {
+        new_state &= ~kRwlockPendingMask;
+      }
+      if (__atomic_compare_exchange_n(state, &old_state, new_state, true,
+                                      __ATOMIC_RELEASE, __ATOMIC_RELAXED)) {
+        if (is_last_reader && (old_state & kRwlockPendingMask) != 0) {
+          (void)RwlockFutex(state, FUTEX_WAKE, INT_MAX);
+        }
+        return 0;
+      }
+    }
+  }
+  return EPERM;
 }
 
 }  // extern "C"
