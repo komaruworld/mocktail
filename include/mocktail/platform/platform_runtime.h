@@ -27,7 +27,7 @@ struct WindowOptions {
   int height = 720;
   std::string title = "Roblox";
   WindowSurfaceApi surface_api = WindowSurfaceApi::kAngleEgl;
-  bool high_pixel_density = false;
+  bool high_pixel_density = true;
   bool initially_hidden = true;
 
   // Production callers should keep this true. Tests using SDL's dummy driver
@@ -59,11 +59,11 @@ struct NativeWindowDescriptor {
 
 struct QuitEvent {};
 
-// Android exposes pointer and TextBox geometry in density-independent surface
-// coordinates. SDL exposes pointer positions in logical window coordinates,
-// while Vulkan presents to the pixel-sized drawable. Keep all three spaces in
-// one value so input, IME placement and same-surface overlays use exact inverse
-// transforms.
+// Roblox's native surface, pointer, and TextBox geometry operate in physical
+// surface pixels (matching ANativeWindow / SurfaceView). SDL exposes pointer
+// positions in logical window coordinates, while Vulkan/GLES present to the
+// pixel-sized drawable. Keep all three spaces in one value so input, IME
+// placement and same-surface overlays use exact inverse transforms.
 struct SurfaceCoordinateTransform {
   int32_t logical_width = 0;
   int32_t logical_height = 0;
@@ -78,37 +78,31 @@ struct SurfaceCoordinateTransform {
   }
 
   float guest_width() const {
-    return valid() ? static_cast<float>(pixel_width) / density_scale : 0.0F;
+    return valid() ? static_cast<float>(pixel_width) : 0.0F;
   }
   float guest_height() const {
-    return valid() ? static_cast<float>(pixel_height) / density_scale : 0.0F;
+    return valid() ? static_cast<float>(pixel_height) : 0.0F;
   }
-  int32_t rounded_guest_width() const {
-    return valid() ? static_cast<int32_t>(std::lround(guest_width())) : 0;
-  }
-  int32_t rounded_guest_height() const {
-    return valid() ? static_cast<int32_t>(std::lround(guest_height())) : 0;
-  }
+  int32_t rounded_guest_width() const { return valid() ? pixel_width : 0; }
+  int32_t rounded_guest_height() const { return valid() ? pixel_height : 0; }
 
   float HostLogicalToGuestX(float coordinate) const {
     return valid() ? coordinate * static_cast<float>(pixel_width) /
-                         static_cast<float>(logical_width) / density_scale
+                         static_cast<float>(logical_width)
                    : coordinate;
   }
   float HostLogicalToGuestY(float coordinate) const {
     return valid() ? coordinate * static_cast<float>(pixel_height) /
-                         static_cast<float>(logical_height) / density_scale
+                         static_cast<float>(logical_height)
                    : coordinate;
   }
   float GuestToHostLogicalX(float coordinate) const {
-    return valid() ? coordinate * density_scale *
-                         static_cast<float>(logical_width) /
+    return valid() ? coordinate * static_cast<float>(logical_width) /
                          static_cast<float>(pixel_width)
                    : coordinate;
   }
   float GuestToHostLogicalY(float coordinate) const {
-    return valid() ? coordinate * density_scale *
-                         static_cast<float>(logical_height) /
+    return valid() ? coordinate * static_cast<float>(logical_height) /
                          static_cast<float>(pixel_height)
                    : coordinate;
   }

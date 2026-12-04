@@ -2430,6 +2430,17 @@ mocktail::runtime::DisplaySize HostWindowPixelSize() {
       std::getenv(mocktail::runtime::kWindowSizeEnvironment));
 }
 
+float HostDisplayScale() {
+  const mocktail::window::WindowViewportSnapshot viewport =
+      mocktail::window::GetWindowViewportSnapshot();
+  if (viewport.valid() && std::isfinite(viewport.dpi_scale) &&
+      viewport.dpi_scale > 0.0f) {
+    return viewport.dpi_scale;
+  }
+  return mocktail::runtime::ParseDisplayScale(
+      std::getenv(mocktail::runtime::kDisplayScaleEnvironment));
+}
+
 jobject BuildDeviceParams(JNIEnv* env) {
   jobject params = NewObject(env, "com/roblox/engine/jni/model/DeviceParams");
   if (!params) {
@@ -2589,7 +2600,8 @@ jobject BuildAppBridgeInitParams(JNIEnv* env, jstring client_settings,
   const mocktail::runtime::DisplaySize init_display = HostDisplaySize();
   SetIntField(env, params, "screenWidth", init_display.width);
   SetIntField(env, params, "screenHeight", init_display.height);
-  SetIntField(env, params, "densityDpi", 160);
+  SetIntField(env, params, "densityDpi",
+              mocktail::runtime::DensityDpiFromScale(HostDisplayScale()));
   SetIntField(env, params, "sdkVersion", 33);
   jboolean headless = is_headless ? JNI_TRUE : JNI_FALSE;
   SetBooleanField(env, params, "headless", headless);
@@ -2624,20 +2636,23 @@ jobject BuildPlatformParams(JNIEnv* env, jobject surface, bool is_headless) {
   SetStringField(env, params, "assetFolderPath", DefaultAssetPath().c_str());
   const mocktail::runtime::DisplaySize platform_window = HostWindowPixelSize();
   const mocktail::runtime::DisplaySize platform_display = HostDisplaySize();
+  const float display_scale = HostDisplayScale();
   SetIntField(env, params, "width", platform_window.width);
   SetIntField(env, params, "height", platform_window.height);
   SetIntField(env, params, "screenWidth", platform_display.width);
   SetIntField(env, params, "screenHeight", platform_display.height);
-  SetIntField(env, params, "densityDpi", 160);
+  SetIntField(env, params, "densityDpi",
+              mocktail::runtime::DensityDpiFromScale(display_scale));
   SetIntField(env, params, "viewportWidthMm",
-              mocktail::runtime::PixelsToMillimetersAt160Dpi(
-                  platform_window.width));
+              mocktail::runtime::PixelsToMillimetersAtDesktopDpi(
+                  platform_window.width, display_scale));
   SetIntField(env, params, "viewportHeightMm",
-              mocktail::runtime::PixelsToMillimetersAt160Dpi(
-                  platform_window.height));
+              mocktail::runtime::PixelsToMillimetersAtDesktopDpi(
+                  platform_window.height, display_scale));
   const mocktail::window::WindowViewportSnapshot viewport =
       mocktail::window::GetWindowViewportSnapshot();
-  SetFloatField(env, params, "dpiScale", viewport.dpi_scale);
+  SetFloatField(env, params, "dpiScale",
+                viewport.dpi_scale > 0.0f ? viewport.dpi_scale : display_scale);
   SetBooleanField(
       env, params, "isKeyboardDevice",
       IsEnabled("MOCKTAIL_KEYBOARD_ENABLED_INTERNAL") ? JNI_TRUE : JNI_FALSE);
@@ -2749,7 +2764,8 @@ jobject BuildStartAppParams(JNIEnv* env, jstring app_params,
   SetIntField(env, params, "height", start_window.height);
   SetIntField(env, params, "screenWidth", start_display.width);
   SetIntField(env, params, "screenHeight", start_display.height);
-  SetIntField(env, params, "densityDpi", 160);
+  SetIntField(env, params, "densityDpi",
+              mocktail::runtime::DensityDpiFromScale(HostDisplayScale()));
   SetIntField(env, params, "sdkVersion", 33);
   SetIntField(env, params, "placeId", 0);
   jboolean headless = is_headless ? JNI_TRUE : JNI_FALSE;
@@ -4821,6 +4837,16 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
                                       std::to_string(viewport.pixel_height);
       setenv(mocktail::runtime::kWindowSizeEnvironment, window_size.c_str(),
              1);
+      const float scale =
+          (std::isfinite(viewport.dpi_scale) && viewport.dpi_scale > 0.0f)
+              ? viewport.dpi_scale
+              : 1.0f;
+      setenv(mocktail::runtime::kDisplayScaleEnvironment,
+             std::to_string(scale).c_str(), 1);
+      std::cout << "  [window] surface " << window_size << " pixels (logical "
+                << viewport.logical_width << "x" << viewport.logical_height
+                << ", density " << scale << ")\n"
+                << std::flush;
     }
   }
   const SDL_SystemTheme system_theme =

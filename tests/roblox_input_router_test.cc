@@ -190,23 +190,23 @@ TEST(RobloxInputMappingTest, MapsSdlUsbKeysToLinuxAndAndroidCodes) {
 }
 
 TEST(SurfaceCoordinateTransformTest,
-     KeepsAndroidDensityAndDrawableScaleAsInverseOperations) {
+     MapsBetweenHostLogicalAndGuestPhysicalSurfaceCoordinates) {
   const platform::SurfaceCoordinateTransform retina = {1280, 720, 2560, 1440,
                                                        2.0F};
   ASSERT_TRUE(retina.valid());
-  EXPECT_EQ(retina.rounded_guest_width(), 1280);
-  EXPECT_EQ(retina.rounded_guest_height(), 720);
-  EXPECT_FLOAT_EQ(retina.HostLogicalToGuestX(321.0F), 321.0F);
-  EXPECT_FLOAT_EQ(retina.GuestToHostLogicalY(123.0F), 123.0F);
+  EXPECT_EQ(retina.rounded_guest_width(), 2560);
+  EXPECT_EQ(retina.rounded_guest_height(), 1440);
+  EXPECT_FLOAT_EQ(retina.HostLogicalToGuestX(321.0F), 642.0F);
+  EXPECT_FLOAT_EQ(retina.GuestToHostLogicalY(246.0F), 123.0F);
 
   const platform::SurfaceCoordinateTransform x11 = {1624, 811, 1624, 811,
-                                                    1.145833F};
+                                                    1.0F};
   const float host_x = x11.GuestToHostLogicalX(943.0F);
   const float host_y = x11.GuestToHostLogicalY(527.0F);
-  EXPECT_NEAR(host_x, 1080.5F, 0.1F);
-  EXPECT_NEAR(host_y, 603.85F, 0.1F);
-  EXPECT_NEAR(x11.HostLogicalToGuestX(host_x), 943.0F, 0.01F);
-  EXPECT_NEAR(x11.HostLogicalToGuestY(host_y), 527.0F, 0.01F);
+  EXPECT_FLOAT_EQ(host_x, 943.0F);
+  EXPECT_FLOAT_EQ(host_y, 527.0F);
+  EXPECT_FLOAT_EQ(x11.HostLogicalToGuestX(host_x), 943.0F);
+  EXPECT_FLOAT_EQ(x11.HostLogicalToGuestY(host_y), 527.0F);
 }
 
 TEST_F(RobloxInputRouterTest, RoutesMouseMotionButtonAndVerticalWheel) {
@@ -224,13 +224,13 @@ TEST_F(RobloxInputRouterTest, RoutesMouseMotionButtonAndVerticalWheel) {
                   .dispatched());
 
   ASSERT_EQ(probe_.mouse_moves.size(), 1U);
-  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].x, 100.0f);
-  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].y, 80.0f);
-  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].delta_x, 5.0f);
-  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].delta_y, -3.0f);
+  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].x, 200.0f);
+  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].y, 160.0f);
+  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].delta_x, 10.0f);
+  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].delta_y, -6.0f);
   ASSERT_EQ(probe_.mouse_buttons.size(), 1U);
-  EXPECT_FLOAT_EQ(probe_.mouse_buttons[0].x, 100.0f);
-  EXPECT_FLOAT_EQ(probe_.mouse_buttons[0].y, 80.0f);
+  EXPECT_FLOAT_EQ(probe_.mouse_buttons[0].x, 200.0f);
+  EXPECT_FLOAT_EQ(probe_.mouse_buttons[0].y, 160.0f);
   EXPECT_EQ(probe_.mouse_buttons[0].button, 1);
   ASSERT_EQ(probe_.mouse_wheels.size(), 1U);
   EXPECT_FLOAT_EQ(probe_.mouse_wheels[0].x, 0.0f);
@@ -266,8 +266,8 @@ TEST_F(RobloxInputRouterTest, MouseOriginIsAnAbsolutePosition) {
   const auto& move = probe_.mouse_moves.back();
   EXPECT_FLOAT_EQ(move.x, 0.0F);
   EXPECT_FLOAT_EQ(move.y, 0.0F);
-  EXPECT_FLOAT_EQ(move.delta_x, -4.0F);
-  EXPECT_FLOAT_EQ(move.delta_y, -7.0F);
+  EXPECT_FLOAT_EQ(move.delta_x, -8.0F);
+  EXPECT_FLOAT_EQ(move.delta_y, -14.0F);
 }
 
 TEST_F(RobloxInputRouterTest, ClickAtOriginDoesNotReusePreviousPosition) {
@@ -286,6 +286,8 @@ TEST_F(RobloxInputRouterTest, CapturedPointerKeepsMovingBeyondWindowEdges) {
   float y = 360.0F;
   ASSERT_TRUE(router_.HandleEvent(Event(platform::MouseMotionEvent{
       x, y, 0.0F, 0.0F, 0})).dispatched());
+  float guest_x = x * 2.0F;
+  float guest_y = y * 2.0F;
   const std::pair<float, float> deltas[] = {
       {4000.0F, 0.0F}, {-8000.0F, 0.0F}, {4000.0F, 0.0F},
       {0.0F, 4000.0F}, {0.0F, -8000.0F}, {0.0F, 4000.0F}};
@@ -293,13 +295,13 @@ TEST_F(RobloxInputRouterTest, CapturedPointerKeepsMovingBeyondWindowEdges) {
     ASSERT_TRUE(router_.HandleEvent(Event(platform::MouseMotionEvent{
         640.0F, 360.0F, delta.first, delta.second, SDL_BUTTON_RMASK, true}))
                     .dispatched());
-    x += delta.first;
-    y += delta.second;
+    guest_x += delta.first * 2.0F;
+    guest_y += delta.second * 2.0F;
     const auto& move = probe_.mouse_moves.back();
-    EXPECT_FLOAT_EQ(move.x, x);
-    EXPECT_FLOAT_EQ(move.y, y);
-    EXPECT_FLOAT_EQ(move.delta_x, delta.first);
-    EXPECT_FLOAT_EQ(move.delta_y, delta.second);
+    EXPECT_FLOAT_EQ(move.x, guest_x);
+    EXPECT_FLOAT_EQ(move.y, guest_y);
+    EXPECT_FLOAT_EQ(move.delta_x, delta.first * 2.0F);
+    EXPECT_FLOAT_EQ(move.delta_y, delta.second * 2.0F);
   }
 }
 
@@ -310,19 +312,19 @@ TEST_F(RobloxInputRouterTest, CapturedButtonsAndWheelPreserveVirtualPosition) {
       1279.0F, 0.0F, 1500.0F, -200.0F, 0, true})).dispatched());
   ASSERT_TRUE(router_.HandleEvent(Event(platform::MouseButtonEvent{
       true, SDL_BUTTON_LEFT, 1, 640.0F, 360.0F, true})).dispatched());
-  EXPECT_FLOAT_EQ(probe_.mouse_buttons.back().x, 1279.0F);
+  EXPECT_FLOAT_EQ(probe_.mouse_buttons.back().x, 2559.0F);
   EXPECT_FLOAT_EQ(probe_.mouse_buttons.back().y, 0.0F);
 
   ASSERT_TRUE(router_.HandleEvent(Event(platform::MouseWheelEvent{
       0.0F, -1.0F, 640.0F, 360.0F, true})).dispatched());
-  EXPECT_FLOAT_EQ(probe_.mouse_wheels.back().x, 1600.0F);
+  EXPECT_FLOAT_EQ(probe_.mouse_wheels.back().x, 3200.0F);
   EXPECT_FLOAT_EQ(probe_.mouse_wheels.back().y, 0.0F);
   EXPECT_FLOAT_EQ(probe_.mouse_wheels.back().delta_y, -1.0F);
 
   ASSERT_TRUE(router_.HandleEvent(Event(platform::MouseMotionEvent{
       1279.0F, 0.0F, 1.0F, 2.0F, 0, true})).dispatched());
-  EXPECT_FLOAT_EQ(probe_.mouse_moves.back().x, 1601.0F);
-  EXPECT_FLOAT_EQ(probe_.mouse_moves.back().y, -118.0F);
+  EXPECT_FLOAT_EQ(probe_.mouse_moves.back().x, 3202.0F);
+  EXPECT_FLOAT_EQ(probe_.mouse_moves.back().y, -236.0F);
 }
 
 TEST_F(RobloxInputRouterTest, AbsoluteMotionResetsPositionAfterCapture) {
@@ -332,8 +334,8 @@ TEST_F(RobloxInputRouterTest, AbsoluteMotionResetsPositionAfterCapture) {
       20.0F, 30.0F, 0.0F, 0.0F, 0})).dispatched());
   ASSERT_TRUE(router_.HandleEvent(Event(platform::MouseMotionEvent{
       640.0F, 360.0F, 1.0F, 2.0F, 0, true})).dispatched());
-  EXPECT_FLOAT_EQ(probe_.mouse_moves.back().x, 21.0F);
-  EXPECT_FLOAT_EQ(probe_.mouse_moves.back().y, 32.0F);
+  EXPECT_FLOAT_EQ(probe_.mouse_moves.back().x, 42.0F);
+  EXPECT_FLOAT_EQ(probe_.mouse_moves.back().y, 64.0F);
 }
 
 TEST_F(RobloxInputRouterTest,
@@ -356,37 +358,37 @@ TEST_F(RobloxInputRouterTest,
                   .dispatched());
 
   ASSERT_EQ(probe_.mouse_moves.size(), 1U);
-  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].x, 400.0f);
-  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].y, 240.0f);
-  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].delta_x, 8.0f);
-  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].delta_y, -4.0f);
+  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].x, 500.0f);
+  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].y, 300.0f);
+  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].delta_x, 10.0f);
+  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].delta_y, -5.0f);
 
   ASSERT_EQ(probe_.mouse_buttons.size(), 1U);
-  EXPECT_FLOAT_EQ(probe_.mouse_buttons[0].x, 300.0f);
-  EXPECT_FLOAT_EQ(probe_.mouse_buttons[0].y, 200.0f);
+  EXPECT_FLOAT_EQ(probe_.mouse_buttons[0].x, 375.0f);
+  EXPECT_FLOAT_EQ(probe_.mouse_buttons[0].y, 250.0f);
 
   ASSERT_EQ(probe_.mouse_wheels.size(), 1U);
-  EXPECT_FLOAT_EQ(probe_.mouse_wheels[0].x, 600.0f);
-  EXPECT_FLOAT_EQ(probe_.mouse_wheels[0].y, 400.0f);
+  EXPECT_FLOAT_EQ(probe_.mouse_wheels[0].x, 750.0f);
+  EXPECT_FLOAT_EQ(probe_.mouse_wheels[0].y, 500.0f);
   EXPECT_FLOAT_EQ(probe_.mouse_wheels[0].delta_y, 2.0f);
 }
 
 TEST_F(RobloxInputRouterTest,
-       DividesPhysicalPointerCoordinatesByAndroidDensity) {
+       MapsHostLogicalPointerCoordinatesToPhysicalSurface) {
   const RobloxInputDispatchResult resize = router_.HandleEvent(
-      Event(platform::WindowResizedEvent{1624, 811, 1624, 811, 1.145833F}));
+      Event(platform::WindowResizedEvent{1624, 811, 1624, 811, 1.0F}));
   ASSERT_EQ(resize.state, RobloxInputDispatchState::kStateUpdated);
 
   ASSERT_TRUE(router_
                   .HandleEvent(Event(platform::MouseMotionEvent{
-                      1080.5F, 604.0F, 11.45833F, -5.729165F, 0}))
+                      1080.5F, 604.0F, 10.0F, -5.0F, 0}))
                   .dispatched());
 
   ASSERT_EQ(probe_.mouse_moves.size(), 1U);
-  EXPECT_NEAR(probe_.mouse_moves[0].x, 943.0F, 0.1F);
-  EXPECT_NEAR(probe_.mouse_moves[0].y, 527.14F, 0.1F);
-  EXPECT_NEAR(probe_.mouse_moves[0].delta_x, 10.0F, 0.01F);
-  EXPECT_NEAR(probe_.mouse_moves[0].delta_y, -5.0F, 0.01F);
+  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].x, 1080.5F);
+  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].y, 604.0F);
+  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].delta_x, 10.0F);
+  EXPECT_FLOAT_EQ(probe_.mouse_moves[0].delta_y, -5.0F);
 }
 
 TEST_F(RobloxInputRouterTest, ScalesNormalizedTouchAndKeepsStablePointerIds) {
@@ -419,10 +421,10 @@ TEST_F(RobloxInputRouterTest, ScalesNormalizedTouchAndKeepsStablePointerIds) {
   ASSERT_EQ(probe_.touches.size(), 5U);
   EXPECT_EQ(probe_.touches[0].pointer_id, 0);
   EXPECT_EQ(probe_.touches[0].action, 0);
-  EXPECT_FLOAT_EQ(probe_.touches[0].x, 320.0f);
-  EXPECT_FLOAT_EQ(probe_.touches[0].y, 360.0f);
-  EXPECT_EQ(probe_.touches[0].width, 1280);
-  EXPECT_EQ(probe_.touches[0].height, 720);
+  EXPECT_FLOAT_EQ(probe_.touches[0].x, 640.0f);
+  EXPECT_FLOAT_EQ(probe_.touches[0].y, 720.0f);
+  EXPECT_EQ(probe_.touches[0].width, 2560);
+  EXPECT_EQ(probe_.touches[0].height, 1440);
   EXPECT_EQ(probe_.touches[1].pointer_id, 1);
   EXPECT_EQ(probe_.touches[2].pointer_id, 0);
   EXPECT_EQ(probe_.touches[2].action, 1);
@@ -444,10 +446,10 @@ TEST_F(RobloxInputRouterTest, ResizeChangesTouchScaleAndNativeViewport) {
                   .dispatched());
 
   ASSERT_EQ(probe_.touches.size(), 1U);
-  EXPECT_FLOAT_EQ(probe_.touches[0].x, 320.0f);
-  EXPECT_FLOAT_EQ(probe_.touches[0].y, 180.0f);
-  EXPECT_EQ(probe_.touches[0].width, 640);
-  EXPECT_EQ(probe_.touches[0].height, 360);
+  EXPECT_FLOAT_EQ(probe_.touches[0].x, 960.0f);
+  EXPECT_FLOAT_EQ(probe_.touches[0].y, 540.0f);
+  EXPECT_EQ(probe_.touches[0].width, 1920);
+  EXPECT_EQ(probe_.touches[0].height, 1080);
   EXPECT_EQ(router_.Snapshot().viewport.pixel_width, 1920);
 }
 
@@ -795,8 +797,8 @@ TEST_F(RobloxInputRouterTest,
 
   ASSERT_TRUE(result.dispatched());
   ASSERT_EQ(probe_.mouse_buttons.size(), 1U);
-  EXPECT_FLOAT_EQ(probe_.mouse_buttons[0].x, 321.0f);
-  EXPECT_FLOAT_EQ(probe_.mouse_buttons[0].y, 123.0f);
+  EXPECT_FLOAT_EQ(probe_.mouse_buttons[0].x, 642.0f);
+  EXPECT_FLOAT_EQ(probe_.mouse_buttons[0].y, 246.0f);
   EXPECT_TRUE(probe_.mouse_buttons[0].pressed);
   EXPECT_EQ(probe_.mouse_buttons[0].button, 0);
 }

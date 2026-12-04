@@ -322,9 +322,9 @@ TEST(RobloxTextDisplayStateTest,
 }
 
 TEST(RobloxTextDisplayStateTest,
-     PublishesNativeTextGeometryInAndroidDensityCoordinates) {
+     PublishesNativeTextGeometryInPhysicalSurfaceCoordinates) {
   RobloxTextSurfaceOverlay overlay;
-  ASSERT_TRUE(overlay.Initialize({1624, 811, 1.145833F}).ok());
+  ASSERT_TRUE(overlay.Initialize({1624, 811, 2.0F}).ok());
   RobloxTextDisplaySink sink = overlay.sink();
   const std::string text = "density mapped";
   RobloxTextDisplayUpdate show = Show(10, text, 0);
@@ -336,8 +336,8 @@ TEST(RobloxTextDisplayStateTest,
 
   MocktailTextOverlayFrameInfo frame;
   ASSERT_TRUE(overlay.QueryFrame(&frame));
-  EXPECT_EQ(frame.coordinate_width, 1417U);
-  EXPECT_EQ(frame.coordinate_height, 708U);
+  EXPECT_EQ(frame.coordinate_width, 1624U);
+  EXPECT_EQ(frame.coordinate_height, 811U);
   EXPECT_EQ(frame.x, 943);
   EXPECT_EQ(frame.y, 527);
   EXPECT_EQ(frame.width, 409U);

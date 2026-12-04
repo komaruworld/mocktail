@@ -43,7 +43,7 @@ TEST(RuntimeConfigTest, UsesSupportedDefaults) {
   EXPECT_EQ(config.window().width, 1280);
   EXPECT_EQ(config.window().height, 720);
   EXPECT_EQ(config.window().title, "Roblox");
-  EXPECT_FALSE(config.window().high_dpi);
+  EXPECT_TRUE(config.window().high_dpi);
   EXPECT_TRUE(config.window().high_dpi_valid);
   EXPECT_EQ(config.theme_mode(), "roblox");
   EXPECT_FALSE(config.input_capabilities().touch_enabled);
