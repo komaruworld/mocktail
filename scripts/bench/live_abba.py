@@ -194,6 +194,7 @@ def run_live(args):
             if run_idx < total_runs and args.pause_s > 0:
                 time.sleep(args.pause_s)
 
+    paired_fps_diffs = []
     paired_avg_diffs = []
     paired_gap_diffs = []
     for cycle in range(args.cycles):
@@ -201,6 +202,7 @@ def run_live(args):
         c_runs = runs[base : base + 6]
         pairs = [(c_runs[0], c_runs[1]), (c_runs[3], c_runs[2]), (c_runs[5], c_runs[4])]
         for ra, rb in pairs:
+            paired_fps_diffs.append(rb["mean_fps"] - ra["mean_fps"])
             paired_avg_diffs.append(rb["mean_avg_us"] - ra["mean_avg_us"])
             paired_gap_diffs.append(rb["mean_gap_max_us"] - ra["mean_gap_max_us"])
 
@@ -211,11 +213,14 @@ def run_live(args):
     a_fps = [s["fps"] for r in runs if r["label"] == "A" for s in r["steady_present"]]
     b_fps = [s["fps"] for r in runs if r["label"] == "B" for s in r["steady_present"]]
 
+    p_sign_fps, pos_fps, neg_fps, n_fps = sign_test_two_sided(paired_fps_diffs)
     p_sign_avg, pos_avg, neg_avg, n_avg = sign_test_two_sided(paired_avg_diffs)
     p_sign_gap, pos_gap, neg_gap, n_gap = sign_test_two_sided(paired_gap_diffs)
+    u_fps, z_fps, p_mwu_fps = mann_whitney_u_z(a_fps, b_fps)
     u_avg, z_avg, p_mwu_avg = mann_whitney_u_z(a_avg, b_avg)
     u_gap, z_gap, p_mwu_gap = mann_whitney_u_z(a_gap, b_gap)
 
+    obs_fps, lo_fps, hi_fps = bootstrap_ci_diff(a_fps, b_fps, np.mean)
     obs_avg, lo_avg, hi_avg = bootstrap_ci_diff(a_avg, b_avg, np.mean)
     obs_gap, lo_gap, hi_gap = bootstrap_ci_diff(a_gap, b_gap, np.mean)
     obs_gap_p99, lo_gap_p99, hi_gap_p99 = bootstrap_ci_diff(
@@ -247,10 +252,13 @@ def run_live(args):
             "p99_gap_max_us": float(np.percentile(b_gap, 99)) if (np is not None and b_gap) else 0.0,
         },
         "stats": {
+            "sign_test_fps": {"p": p_sign_fps, "b_gt_a": pos_fps, "b_lt_a": neg_fps, "n": n_fps},
             "sign_test_avg_us": {"p": p_sign_avg, "b_gt_a": pos_avg, "b_lt_a": neg_avg, "n": n_avg},
             "sign_test_gap_max_us": {"p": p_sign_gap, "b_gt_a": pos_gap, "b_lt_a": neg_gap, "n": n_gap},
+            "mann_whitney_fps": {"u": u_fps, "z": z_fps, "p": p_mwu_fps},
             "mann_whitney_avg_us": {"u": u_avg, "z": z_avg, "p": p_mwu_avg},
             "mann_whitney_gap_max_us": {"u": u_gap, "z": z_gap, "p": p_mwu_gap},
+            "bootstrap_diff_fps": {"obs": obs_fps, "ci95": [lo_fps, hi_fps]},
             "bootstrap_diff_avg_us": {"obs": obs_avg, "ci95": [lo_avg, hi_avg]},
             "bootstrap_diff_gap_max_us": {"obs": obs_gap, "ci95": [lo_gap, hi_gap]},
             "bootstrap_diff_p99_gap_max_us": {"obs": obs_gap_p99, "ci95": [lo_gap_p99, hi_gap_p99]},
