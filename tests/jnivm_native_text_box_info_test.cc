@@ -10,6 +10,7 @@ namespace {
 constexpr char kInfoClass[] =
     "com/roblox/engine/jni/model/NativeTextBoxInfo";
 constexpr char kInfoConstructor[] = "(FFFFFZIIIIIIZZZ)V";
+constexpr char kPaddedInfoConstructor[] = "(FFFFFZIIIIIIZZZFFFF)V";
 
 struct ShowProbe {
   int calls = 0;
@@ -61,6 +62,17 @@ void ExpectGeometry(JNIEnv* env, jclass cls, jobject info) {
             JNI_TRUE);
 }
 
+void ExpectPadding(JNIEnv* env, jclass cls, jobject info) {
+  EXPECT_FLOAT_EQ(env->GetFloatField(info, Field(env, cls, "paddingLeft", "F")),
+                  1.5F);
+  EXPECT_FLOAT_EQ(env->GetFloatField(info, Field(env, cls, "paddingTop", "F")),
+                  2.5F);
+  EXPECT_FLOAT_EQ(env->GetFloatField(info, Field(env, cls, "paddingRight", "F")),
+                  3.5F);
+  EXPECT_FLOAT_EQ(env->GetFloatField(info, Field(env, cls, "paddingBottom", "F")),
+                  4.5F);
+}
+
 void FillArguments(jvalue* args) {
   args[0].f = 11.5F;
   args[1].f = 22.5F;
@@ -104,26 +116,31 @@ TEST(JniVmNativeTextBoxInfoTest, CopyConstructorPreservesEveryTypedField) {
   VM vm;
   JNIEnv* env = vm.GetJNIEnv();
   jclass cls = env->FindClass(kInfoClass);
-  jmethodID constructor = env->GetMethodID(cls, "<init>", kInfoConstructor);
+  jmethodID constructor = env->GetMethodID(cls, "<init>", kPaddedInfoConstructor);
   jmethodID copy_constructor = env->GetMethodID(
       cls, "<init>",
       "(Lcom/roblox/engine/jni/model/NativeTextBoxInfo;)V");
-  jvalue args[15]{};
-  FillArguments(args);
-  jobject source = env->NewObjectA(cls, constructor, args);
+  jobject source =
+      env->NewObject(cls, constructor, 11.5, 22.5, 333.0, 44.0, 18.0, JNI_TRUE,
+                     1, 2, 0x123456, 4, 6, 7, JNI_TRUE, JNI_FALSE, JNI_TRUE,
+                     1.5, 2.5, 3.5, 4.5);
   ASSERT_NE(source, nullptr);
+  ExpectGeometry(env, cls, source);
+  ExpectPadding(env, cls, source);
 
   jobject direct_copy = env->NewObject(cls, copy_constructor, source);
   ASSERT_NE(direct_copy, nullptr);
   ExpectGeometry(env, cls, direct_copy);
+  ExpectPadding(env, cls, direct_copy);
   jvalue copy_arg{};
   copy_arg.l = source;
   jobject array_copy = env->NewObjectA(cls, copy_constructor, &copy_arg);
   ASSERT_NE(array_copy, nullptr);
   ExpectGeometry(env, cls, array_copy);
+  ExpectPadding(env, cls, array_copy);
 }
 
-TEST(JniVmNativeTextBoxInfoTest, ShowKeyboardSnapshotsNonzeroGeometry) {
+TEST(JniVmNativeTextBoxInfoTest, ShowKeyboardPreservesPaddedChatBoxGeometry) {
   VM vm;
   JNIEnv* env = vm.GetJNIEnv();
   auto probe = std::make_shared<ShowProbe>();
@@ -131,10 +148,20 @@ TEST(JniVmNativeTextBoxInfoTest, ShowKeyboardSnapshotsNonzeroGeometry) {
 
   jclass info_class = env->FindClass(kInfoClass);
   jmethodID constructor =
-      env->GetMethodID(info_class, "<init>", kInfoConstructor);
-  jvalue args[15]{};
+      env->GetMethodID(info_class, "<init>", kPaddedInfoConstructor);
+  jvalue args[19]{};
   FillArguments(args);
+  args[2].f = 347.0F;
+  args[3].f = 14.0F;
+  args[15].f = 1.5F;
+  args[16].f = 2.5F;
+  args[17].f = 3.5F;
+  args[18].f = 4.5F;
   jobject info = env->NewObjectA(info_class, constructor, args);
+  ASSERT_NE(info, nullptr);
+  ExpectPadding(env, info_class, info);
+  EXPECT_EQ(env->GetBooleanField(info, Field(env, info_class, "editable", "Z")),
+            JNI_TRUE);
   const jbyte text_bytes[] = {'t', 'e', 's', 't'};
   jbyteArray text = env->NewByteArray(4);
   env->SetByteArrayRegion(text, 0, 4, text_bytes);
@@ -152,8 +179,8 @@ TEST(JniVmNativeTextBoxInfoTest, ShowKeyboardSnapshotsNonzeroGeometry) {
   EXPECT_EQ(probe->request.text, "test");
   EXPECT_FLOAT_EQ(probe->request.info.x, 11.5F);
   EXPECT_FLOAT_EQ(probe->request.info.y, 22.5F);
-  EXPECT_FLOAT_EQ(probe->request.info.width, 333.0F);
-  EXPECT_FLOAT_EQ(probe->request.info.height, 44.0F);
+  EXPECT_FLOAT_EQ(probe->request.info.width, 347.0F);
+  EXPECT_FLOAT_EQ(probe->request.info.height, 14.0F);
   EXPECT_EQ(probe->request.info.text_input_type, 6);
   EXPECT_TRUE(probe->request.info.manual_focus_release);
 }
