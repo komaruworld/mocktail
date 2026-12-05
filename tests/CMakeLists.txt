@@ -859,6 +859,19 @@ target_link_libraries(bionic_signal_runtime_test PRIVATE
   GTest::gtest_main
 )
 
+add_executable(cpu_topology_test cpu_topology_test.cc)
+target_link_libraries(cpu_topology_test PRIVATE
+  Mocktail::Compat
+  GTest::gtest_main
+)
+
+add_executable(thread_scheduling_policy_test thread_scheduling_policy_test.cc)
+target_link_libraries(thread_scheduling_policy_test PRIVATE
+  Mocktail::Compat
+  GTest::gtest_main
+  Threads::Threads
+)
+
 add_executable(bionic_semaphore_runtime_test
   bionic_semaphore_runtime_test.cc
 )
@@ -1075,6 +1088,8 @@ gtest_discover_tests(bionic_large_file_runtime_test)
 gtest_discover_tests(bionic_pthread_create_runtime_test)
 gtest_discover_tests(bionic_sysconf_test)
 gtest_discover_tests(bionic_signal_runtime_test)
+gtest_discover_tests(cpu_topology_test)
+gtest_discover_tests(thread_scheduling_policy_test)
 gtest_discover_tests(bionic_semaphore_runtime_test)
 gtest_discover_tests(bionic_rwlock_runtime_test)
 gtest_discover_tests(bionic_abi_exports_test)

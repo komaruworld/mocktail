@@ -23,6 +23,11 @@ inline constexpr size_t kBionicLp64FallbackThreadStackSize = 2U * 1024U * 1024U;
 void ConfigureBionicPthreadThreadInitializer(
     NativeThreadInitializer initializer) noexcept;
 
+// Sets the default CPU affinity applied to newly created guest threads so they
+// do not inherit a pinned creator's mask. nullptr clears the override.
+void ConfigureBionicPthreadDefaultCpuAffinity(
+    const cpu_set_t* mask) noexcept;
+
 }  // namespace mocktail::compat
 
 struct MocktailBionicPthreadAttr;
