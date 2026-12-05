@@ -1,5 +1,6 @@
 #include "mocktail/platform/sdl_event_converter.h"
 
+#include <cmath>
 #include <cstdint>
 
 namespace mocktail {
@@ -29,8 +30,14 @@ bool ConvertSdlEvent(SDL_Window* window, const SDL_Event& source,
                                      &resized.pixel_height)) {
         return false;
       }
-      const float density_scale = SDL_GetWindowDisplayScale(window);
-      resized.density_scale = density_scale > 0.0F ? density_scale : 1.0F;
+      const float density_scale =
+          (resized.logical_width > 0 && resized.pixel_width > 0)
+              ? static_cast<float>(resized.pixel_width) /
+                    static_cast<float>(resized.logical_width)
+              : 1.0F;
+      resized.density_scale =
+          (std::isfinite(density_scale) && density_scale > 0.0F) ? density_scale
+                                                                 : 1.0F;
       destination->payload = resized;
       return true;
     }

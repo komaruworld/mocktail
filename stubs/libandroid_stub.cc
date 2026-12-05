@@ -5,6 +5,7 @@
 // android/asset_manager.h, android/looper.h, android/configuration.h.
 
 #include "libc_shim/vulkan_etc1_sky_transcoder.h"
+#include "runtime/display_size.h"
 
 #include <dlfcn.h>
 #include <fcntl.h>
@@ -549,11 +550,15 @@ int32_t AConfiguration_getScreenSize(AConfiguration*) {
 }
 
 int32_t AConfiguration_getScreenWidthDp(AConfiguration*) {
-  return 360;
+  const float scale = mocktail::runtime::ParseDisplayScale(
+      std::getenv(mocktail::runtime::kDisplayScaleEnvironment));
+  return mocktail::runtime::PixelsToDp(MocktailWindowWidth(), scale);
 }
 
 int32_t AConfiguration_getScreenHeightDp(AConfiguration*) {
-  return 640;
+  const float scale = mocktail::runtime::ParseDisplayScale(
+      std::getenv(mocktail::runtime::kDisplayScaleEnvironment));
+  return mocktail::runtime::PixelsToDp(MocktailWindowHeight(), scale);
 }
 
 int32_t AConfiguration_getNavHidden(AConfiguration*) {

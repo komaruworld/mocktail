@@ -142,9 +142,9 @@ window:
   height: 720
   # String (default: Roblox): window title.
   title: Roblox
-  # Boolean (default: false): render at physical display-pixel density instead
-  # of the logical desktop resolution. Enable only for sharper high-DPI output.
-  high_dpi: false
+  # Boolean (default: true): render at physical display-pixel density instead
+  # of the logical desktop resolution. Set to false to opt out of HiDPI output.
+  high_dpi: true
 
 network:
   # Boolean (default: false): follow the host HTTP/SOCKS5 proxy and
