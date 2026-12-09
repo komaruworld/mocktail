@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstring>
 #include <deque>
 #include <limits>
 #include <mutex>
@@ -44,23 +45,27 @@ int Expand5(int value) { return (value << 3) | (value >> 2); }
 int Expand6(int value) { return (value << 2) | (value >> 4); }
 int Expand7(int value) { return (value << 1) | (value >> 6); }
 
-// Texels use column-major indexing: x * 4 + y.
+std::uint32_t PackRgba(int r, int g, int b, int a) {
+  const std::uint8_t bytes[4] = {Clamp255(r), Clamp255(g), Clamp255(b),
+                                 static_cast<std::uint8_t>(a)};
+  std::uint32_t packed;
+  std::memcpy(&packed, bytes, sizeof(packed));
+  return packed;
+}
+
+// Decodes one ETC2 RGB block into 16 RGBA8 texels in row-major order
+// (y * 4 + x). Pixel indices are stored column-major in the block (x * 4 + y).
+// Colors are resolved once per block into a small palette so the per-texel
+// work is a table lookup.
 void DecodeRgbBlock(const std::uint8_t* b, bool punchthrough,
-                    std::array<std::uint8_t, 64>* out) {
+                    std::uint32_t* out) {
   static constexpr int kDelta[8] = {0, 1, 2, 3, -4, -3, -2, -1};
   const bool diff_or_opaque = (b[3] & 2) != 0;
   const bool opaque = !punchthrough || diff_or_opaque;
-  const int msb = (b[4] << 8) | b[5];
-  const int lsb = (b[6] << 8) | b[7];
+  const unsigned msb = (static_cast<unsigned>(b[4]) << 8) | b[5];
+  const unsigned lsb = (static_cast<unsigned>(b[6]) << 8) | b[7];
   auto index_of = [msb, lsb](int texel) {
     return (((msb >> texel) & 1) << 1) | ((lsb >> texel) & 1);
-  };
-  auto write = [out](int texel, int r, int g, int bl, int a) {
-    const std::size_t o = static_cast<std::size_t>(texel) * 4;
-    (*out)[o] = Clamp255(r);
-    (*out)[o + 1] = Clamp255(g);
-    (*out)[o + 2] = Clamp255(bl);
-    (*out)[o + 3] = static_cast<std::uint8_t>(a);
   };
 
   const int r_sum = (b[0] >> 3) + kDelta[b[0] & 7];
@@ -102,12 +107,17 @@ void DecodeRgbBlock(const std::uint8_t* b, bool punchthrough,
         paint[3][c] = c2[c] - d;
       }
     }
-    for (int texel = 0; texel < 16; ++texel) {
-      const int index = index_of(texel);
-      if (!opaque && index == 2) {
-        write(texel, 0, 0, 0, 0);
-      } else {
-        write(texel, paint[index][0], paint[index][1], paint[index][2], 255);
+    std::uint32_t palette[4];
+    for (int index = 0; index < 4; ++index) {
+      palette[index] =
+          (!opaque && index == 2)
+              ? PackRgba(0, 0, 0, 0)
+              : PackRgba(paint[index][0], paint[index][1], paint[index][2],
+                         255);
+    }
+    for (int y = 0; y < 4; ++y) {
+      for (int x = 0; x < 4; ++x) {
+        out[y * 4 + x] = palette[index_of(x * 4 + y)];
       }
     }
     return;
@@ -124,11 +134,12 @@ void DecodeRgbBlock(const std::uint8_t* b, bool punchthrough,
     const int rv = Expand6(((b[5] & 7) << 3) | (b[6] >> 5));
     const int gv = Expand7(((b[6] & 31) << 2) | (b[7] >> 6));
     const int bv = Expand6(b[7] & 63);
-    for (int x = 0; x < 4; ++x) {
-      for (int y = 0; y < 4; ++y) {
-        write(x * 4 + y, (x * (rh - ro) + y * (rv - ro) + 4 * ro + 2) >> 2,
-              (x * (gh - go) + y * (gv - go) + 4 * go + 2) >> 2,
-              (x * (bh - bo) + y * (bv - bo) + 4 * bo + 2) >> 2, 255);
+    for (int y = 0; y < 4; ++y) {
+      for (int x = 0; x < 4; ++x) {
+        out[y * 4 + x] =
+            PackRgba((x * (rh - ro) + y * (rv - ro) + 4 * ro + 2) >> 2,
+                     (x * (gh - go) + y * (gv - go) + 4 * go + 2) >> 2,
+                     (x * (bh - bo) + y * (bv - bo) + 4 * bo + 2) >> 2, 255);
       }
     }
     return;
@@ -145,39 +156,69 @@ void DecodeRgbBlock(const std::uint8_t* b, bool punchthrough,
     }
   }
   const int tables[2] = {b[3] >> 5, (b[3] >> 2) & 7};
-  const bool flipped = (b[3] & 1) != 0;
-  for (int x = 0; x < 4; ++x) {
-    for (int y = 0; y < 4; ++y) {
-      const int texel = x * 4 + y;
-      const int index = index_of(texel);
+  std::uint32_t palette[2][4];
+  for (int sub = 0; sub < 2; ++sub) {
+    for (int index = 0; index < 4; ++index) {
       if (!opaque && index == 2) {
-        write(texel, 0, 0, 0, 0);
+        palette[sub][index] = PackRgba(0, 0, 0, 0);
         continue;
       }
-      const int sub = flipped ? (y >= 2 ? 1 : 0) : (x >= 2 ? 1 : 0);
       const int modifier =
           (!opaque && index == 0) ? 0 : kEtc1Modifiers[tables[sub]][index];
-      write(texel, base[sub][0] + modifier, base[sub][1] + modifier,
-            base[sub][2] + modifier, 255);
+      palette[sub][index] =
+          PackRgba(base[sub][0] + modifier, base[sub][1] + modifier,
+                   base[sub][2] + modifier, 255);
+    }
+  }
+  if ((b[3] & 1) != 0) {
+    // Flipped: the top two rows use the first sub-block.
+    for (int y = 0; y < 4; ++y) {
+      const std::uint32_t* colors = palette[y >= 2 ? 1 : 0];
+      for (int x = 0; x < 4; ++x) {
+        out[y * 4 + x] = colors[index_of(x * 4 + y)];
+      }
+    }
+  } else {
+    for (int y = 0; y < 4; ++y) {
+      for (int x = 0; x < 4; ++x) {
+        out[y * 4 + x] = palette[x >= 2 ? 1 : 0][index_of(x * 4 + y)];
+      }
     }
   }
 }
 
-int EacIndex(const std::uint8_t* b, int texel) {
+std::uint64_t EacBits(const std::uint8_t* b) {
   std::uint64_t bits = 0;
   for (int i = 2; i < 8; ++i) {
     bits = (bits << 8) | b[i];
   }
+  return bits;
+}
+
+int EacIndex(std::uint64_t bits, int texel) {
   return static_cast<int>((bits >> (45 - texel * 3)) & 7);
 }
 
-int EacModifier(const std::uint8_t* b, int texel) {
-  return kEacModifiers[b[1] & 15][EacIndex(b, texel)];
+// Writes the 8-bit ETC2 alpha of 16 row-major texels into byte 3 of each.
+void DecodeAlphaBlock(const std::uint8_t* b, std::uint32_t* out) {
+  const int* modifiers = kEacModifiers[b[1] & 15];
+  const int multiplier = b[1] >> 4;
+  std::uint8_t palette[8];
+  for (int index = 0; index < 8; ++index) {
+    palette[index] = Clamp255(b[0] + modifiers[index] * multiplier);
+  }
+  const std::uint64_t bits = EacBits(b);
+  for (int y = 0; y < 4; ++y) {
+    for (int x = 0; x < 4; ++x) {
+      auto* texel = reinterpret_cast<std::uint8_t*>(out + y * 4 + x);
+      texel[3] = palette[EacIndex(bits, x * 4 + y)];
+    }
+  }
 }
 
-std::uint16_t DecodeR11(const std::uint8_t* b, int texel, bool is_signed) {
+std::uint16_t DecodeR11Value(const std::uint8_t* b, int modifier,
+                             bool is_signed) {
   const int multiplier = b[1] >> 4;
-  const int modifier = EacModifier(b, texel);
   const int scaled = multiplier != 0 ? modifier * multiplier * 8 : modifier;
   if (!is_signed) {
     const int value = std::clamp(b[0] * 8 + 4 + scaled, 0, 2047);
@@ -189,6 +230,26 @@ std::uint16_t DecodeR11(const std::uint8_t* b, int texel, bool is_signed) {
   const int expanded = (magnitude << 5) | (magnitude >> 5);
   return static_cast<std::uint16_t>(
       static_cast<std::int16_t>(value < 0 ? -expanded : expanded));
+}
+
+// Decodes one 11-bit EAC channel of 16 row-major texels as little-endian
+// 16-bit values into `out`, `stride` bytes apart.
+void DecodeR11Block(const std::uint8_t* b, bool is_signed, std::uint8_t* out,
+                    int stride) {
+  const int* modifiers = kEacModifiers[b[1] & 15];
+  std::uint16_t palette[8];
+  for (int index = 0; index < 8; ++index) {
+    palette[index] = DecodeR11Value(b, modifiers[index], is_signed);
+  }
+  const std::uint64_t bits = EacBits(b);
+  for (int y = 0; y < 4; ++y) {
+    for (int x = 0; x < 4; ++x) {
+      const std::uint16_t value = palette[EacIndex(bits, x * 4 + y)];
+      std::uint8_t* texel = out + (y * 4 + x) * stride;
+      texel[0] = static_cast<std::uint8_t>(value);
+      texel[1] = static_cast<std::uint8_t>(value >> 8);
+    }
+  }
 }
 
 }  // namespace
@@ -397,6 +458,71 @@ void DecodeEtcJobs(EtcDecodeJob* jobs, std::size_t count,
   }
 }
 
+namespace {
+
+// Decodes whole block rows of one format. Each block is decoded into a small
+// row-major scratch tile, then copied to the image one 4-texel row at a time.
+template <EtcFormat kFormat>
+void DecodeBlockRows(const std::uint8_t* source, std::uint32_t width,
+                     std::uint32_t height, std::uint32_t first_block_row,
+                     std::uint32_t block_row_count,
+                     std::uint8_t* destination) {
+  constexpr bool kColor = kFormat == EtcFormat::kEtc2Rgb8 ||
+                          kFormat == EtcFormat::kEtc2Rgb8A1 ||
+                          kFormat == EtcFormat::kEtc2Rgba8;
+  constexpr bool kSigned = kFormat == EtcFormat::kEacR11Signed ||
+                           kFormat == EtcFormat::kEacRg11Signed;
+  constexpr bool kTwoChannels = kFormat == EtcFormat::kEacRg11 ||
+                                kFormat == EtcFormat::kEacRg11Signed;
+  constexpr std::size_t kTexelBytes = kColor || kTwoChannels ? 4 : 2;
+  constexpr std::size_t kBlockBytes =
+      kFormat == EtcFormat::kEtc2Rgba8 || kTwoChannels ? 16 : 8;
+  constexpr std::size_t kTileRowBytes = 4 * kTexelBytes;
+
+  const std::size_t blocks_wide = (static_cast<std::size_t>(width) + 3) / 4;
+  const std::size_t full_blocks_wide = width / 4;
+  const std::size_t row_bytes = static_cast<std::size_t>(width) * kTexelBytes;
+  alignas(16) std::uint32_t tile[16];
+  auto* tile_bytes = reinterpret_cast<std::uint8_t*>(tile);
+
+  const std::size_t end_block_row =
+      static_cast<std::size_t>(first_block_row) + block_row_count;
+  for (std::size_t by = first_block_row; by < end_block_row; ++by) {
+    const std::uint8_t* block = source + by * blocks_wide * kBlockBytes;
+    std::uint8_t* out_row = destination + by * 4 * row_bytes;
+    const std::uint32_t rows =
+        std::min<std::uint32_t>(4, height - static_cast<std::uint32_t>(by * 4));
+    for (std::size_t bx = 0; bx < blocks_wide; ++bx, block += kBlockBytes) {
+      if constexpr (kFormat == EtcFormat::kEtc2Rgba8) {
+        DecodeRgbBlock(block + 8, false, tile);
+        DecodeAlphaBlock(block, tile);
+      } else if constexpr (kColor) {
+        DecodeRgbBlock(block, kFormat == EtcFormat::kEtc2Rgb8A1, tile);
+      } else {
+        DecodeR11Block(block, kSigned, tile_bytes, kTexelBytes);
+        if constexpr (kTwoChannels) {
+          DecodeR11Block(block + 8, kSigned, tile_bytes + 2, kTexelBytes);
+        }
+      }
+      std::uint8_t* out = out_row + bx * kTileRowBytes;
+      if (bx < full_blocks_wide) {
+        for (std::uint32_t y = 0; y < rows; ++y) {
+          std::memcpy(out + y * row_bytes, tile_bytes + y * kTileRowBytes,
+                      kTileRowBytes);
+        }
+      } else {
+        const std::size_t edge_bytes = (width - bx * 4) * kTexelBytes;
+        for (std::uint32_t y = 0; y < rows; ++y) {
+          std::memcpy(out + y * row_bytes, tile_bytes + y * kTileRowBytes,
+                      edge_bytes);
+        }
+      }
+    }
+  }
+}
+
+}  // namespace
+
 bool DecodeEtcImageBlockRows(EtcFormat format, const std::uint8_t* source,
                              std::size_t source_bytes, std::uint32_t width,
                              std::uint32_t height,
@@ -408,63 +534,48 @@ bool DecodeEtcImageBlockRows(EtcFormat format, const std::uint8_t* source,
                  destination_bytes)) {
     return false;
   }
-  const std::uint64_t blocks_wide = (static_cast<std::uint64_t>(width) + 3) / 4;
   const std::uint64_t blocks_high =
       (static_cast<std::uint64_t>(height) + 3) / 4;
   if (static_cast<std::uint64_t>(first_block_row) + block_row_count >
       blocks_high) {
     return false;
   }
-  const std::size_t texel_bytes = EtcDecodedTexelBytes(format);
-  const std::size_t block_bytes = EtcBlockBytes(format);
-
-  std::array<std::uint8_t, 64> rgba{};
-  const std::uint64_t end_block_row =
-      static_cast<std::uint64_t>(first_block_row) + block_row_count;
-  for (std::uint64_t by = first_block_row; by < end_block_row; ++by) {
-    for (std::uint64_t bx = 0; bx < blocks_wide; ++bx) {
-      const std::uint8_t* block =
-          source + (by * blocks_wide + bx) * block_bytes;
-      if (format == EtcFormat::kEtc2Rgb8 || format == EtcFormat::kEtc2Rgb8A1) {
-        DecodeRgbBlock(block, format == EtcFormat::kEtc2Rgb8A1, &rgba);
-      } else if (format == EtcFormat::kEtc2Rgba8) {
-        DecodeRgbBlock(block + 8, false, &rgba);
-      }
-      for (std::uint32_t y = 0; y < 4 && by * 4 + y < height; ++y) {
-        for (std::uint32_t x = 0; x < 4 && bx * 4 + x < width; ++x) {
-          const int texel = static_cast<int>(x * 4 + y);
-          std::uint8_t* out =
-              destination + ((by * 4 + y) * width + bx * 4 + x) * texel_bytes;
-          switch (format) {
-            case EtcFormat::kEtc2Rgb8:
-            case EtcFormat::kEtc2Rgb8A1:
-            case EtcFormat::kEtc2Rgba8:
-              std::copy_n(rgba.data() + texel * 4, 4, out);
-              if (format == EtcFormat::kEtc2Rgba8) {
-                const int alpha =
-                    block[0] + EacModifier(block, texel) * (block[1] >> 4);
-                out[3] = Clamp255(alpha);
-              }
-              break;
-            case EtcFormat::kEacR11:
-            case EtcFormat::kEacR11Signed:
-            case EtcFormat::kEacRg11:
-            case EtcFormat::kEacRg11Signed: {
-              const bool is_signed = format == EtcFormat::kEacR11Signed ||
-                                     format == EtcFormat::kEacRg11Signed;
-              const int channels = texel_bytes / 2;
-              for (int channel = 0; channel < channels; ++channel) {
-                const std::uint16_t value =
-                    DecodeR11(block + channel * 8, texel, is_signed);
-                out[channel * 2] = static_cast<std::uint8_t>(value);
-                out[channel * 2 + 1] = static_cast<std::uint8_t>(value >> 8);
-              }
-              break;
-            }
-          }
-        }
-      }
-    }
+  switch (format) {
+    case EtcFormat::kEtc2Rgb8:
+      DecodeBlockRows<EtcFormat::kEtc2Rgb8>(source, width, height,
+                                            first_block_row, block_row_count,
+                                            destination);
+      break;
+    case EtcFormat::kEtc2Rgb8A1:
+      DecodeBlockRows<EtcFormat::kEtc2Rgb8A1>(source, width, height,
+                                              first_block_row, block_row_count,
+                                              destination);
+      break;
+    case EtcFormat::kEtc2Rgba8:
+      DecodeBlockRows<EtcFormat::kEtc2Rgba8>(source, width, height,
+                                             first_block_row, block_row_count,
+                                             destination);
+      break;
+    case EtcFormat::kEacR11:
+      DecodeBlockRows<EtcFormat::kEacR11>(source, width, height,
+                                          first_block_row, block_row_count,
+                                          destination);
+      break;
+    case EtcFormat::kEacR11Signed:
+      DecodeBlockRows<EtcFormat::kEacR11Signed>(source, width, height,
+                                                first_block_row,
+                                                block_row_count, destination);
+      break;
+    case EtcFormat::kEacRg11:
+      DecodeBlockRows<EtcFormat::kEacRg11>(source, width, height,
+                                           first_block_row, block_row_count,
+                                           destination);
+      break;
+    case EtcFormat::kEacRg11Signed:
+      DecodeBlockRows<EtcFormat::kEacRg11Signed>(source, width, height,
+                                                 first_block_row,
+                                                 block_row_count, destination);
+      break;
   }
   return true;
 }

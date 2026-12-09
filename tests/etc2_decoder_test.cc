@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <iterator>
 #include <thread>
 #include <vector>
 
@@ -70,6 +71,48 @@ TEST(EtcDecoderTest, ParallelBatchesMatchSerialForEveryFormat) {
       DecodeEtcJobs(&image.job, 1, workers);
       image.Check();
     }
+  }
+}
+
+TEST(EtcDecoderTest, DecodedPixelsMatchReferenceHashes) {
+  // FNV-1a hashes of pseudo-random blocks decoded by the reference
+  // per-texel decoder. Random blocks exercise every ETC2 mode, and the odd
+  // size exercises partial edge blocks.
+  constexpr std::uint64_t kExpected[] = {
+      0x9ccef57f15ad8ba9ULL, 0xfa1bdf42100c0c63ULL, 0x90525c460ad12316ULL,
+      0x4c8e280eb7f7e718ULL, 0x0075468d92cecc9cULL, 0xd004bdfeb4340e1fULL,
+      0x330199a85e8aa41dULL,
+  };
+  const EtcFormat formats[] = {
+      EtcFormat::kEtc2Rgb8, EtcFormat::kEtc2Rgb8A1, EtcFormat::kEtc2Rgba8,
+      EtcFormat::kEacR11,   EtcFormat::kEacR11Signed, EtcFormat::kEacRg11,
+      EtcFormat::kEacRg11Signed,
+  };
+  constexpr std::uint32_t kWidth = 61;
+  constexpr std::uint32_t kHeight = 37;
+  for (std::size_t index = 0; index < std::size(formats); ++index) {
+    SCOPED_TRACE(index);
+    const EtcFormat format = formats[index];
+    std::vector<std::uint8_t> source(((kWidth + 3) / 4) *
+                                     ((kHeight + 3) / 4) *
+                                     EtcBlockBytes(format));
+    std::uint32_t value = 0x9e3779b9U;
+    for (auto& byte : source) {
+      value ^= value << 13;
+      value ^= value >> 17;
+      value ^= value << 5;
+      byte = static_cast<std::uint8_t>(value);
+    }
+    std::vector<std::uint8_t> output(kWidth * kHeight *
+                                     EtcDecodedTexelBytes(format));
+    ASSERT_TRUE(DecodeEtcImage(format, source.data(), source.size(), kWidth,
+                               kHeight, output.data(), output.size()));
+    std::uint64_t hash = 14695981039346656037ULL;
+    for (std::uint8_t byte : output) {
+      hash ^= byte;
+      hash *= 1099511628211ULL;
+    }
+    EXPECT_EQ(hash, kExpected[index]);
   }
 }
 
