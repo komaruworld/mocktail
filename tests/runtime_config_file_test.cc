@@ -105,6 +105,8 @@ TEST(RuntimeConfigBootstrapTest, CreatesCompletePrivateFirstRunFile) {
   EXPECT_EQ(loaded.config.frame_rate().mode, FrameRateLimitMode::kUnmanaged);
   EXPECT_EQ(loaded.config.vsync_mode(), "auto");
   EXPECT_EQ(loaded.config.present_mode(), "auto");
+  EXPECT_FALSE(loaded.config.show_fps());
+  EXPECT_FALSE(loaded.config.mangohud());
   EXPECT_FALSE(loaded.config.performance().multithreaded_rendering);
   EXPECT_EQ(loaded.config.performance().memory_limit_mb, 0U);
   EXPECT_EQ(loaded.config.performance().game_mode, GameModePolicy::kAuto);
@@ -433,6 +435,8 @@ network:
       {"MOCKTAIL_FRAME_RATE_LIMIT", "144"},
       {"MOCKTAIL_VSYNC", "off"},
       {"MOCKTAIL_PRESENT_MODE", "immediate"},
+      {"MOCKTAIL_SHOW_FPS", "1"},
+      {"MOCKTAIL_MANGOHUD", "1"},
       {"MOCKTAIL_MULTITHREADED_RENDERING", "0"},
       {"MOCKTAIL_PHYSICS_WORKER_MODE", "auto"},
       {"MOCKTAIL_MEMORY_LIMIT_MB", "8192"},
@@ -453,6 +457,8 @@ network:
   EXPECT_EQ(loaded.config.frame_rate().fixed_fps, 144);
   EXPECT_EQ(loaded.config.vsync_mode(), "off");
   EXPECT_EQ(loaded.config.present_mode(), "immediate");
+  EXPECT_TRUE(loaded.config.show_fps());
+  EXPECT_TRUE(loaded.config.mangohud());
   EXPECT_FALSE(loaded.config.performance().multithreaded_rendering);
   EXPECT_EQ(loaded.config.performance().physics_worker_mode,
             PhysicsWorkerMode::kAuto);
@@ -1043,6 +1049,37 @@ TEST(RuntimeConfigFileTest, ValidatesAndExportsPresentModes) {
   EXPECT_FALSE(ExportRuntimeConfigEnvironment(
       RuntimeConfig::FromEnvironment(invalid), &error));
   unsetenv("MOCKTAIL_PRESENT_MODE");
+}
+
+TEST(RuntimeConfigFileTest, ValidatesAndExportsFrameRateDisplays) {
+  TemporaryDirectory temporary;
+  for (const char* key : {"show_fps", "mangohud"}) {
+    const std::string variable = std::string(key) == "show_fps"
+                                     ? "MOCKTAIL_SHOW_FPS"
+                                     : "MOCKTAIL_MANGOHUD";
+    for (const char* value : {"true", "false", "sometimes"}) {
+      SCOPED_TRACE(std::string(key) + "=" + value);
+      const auto file = temporary.Write(std::string("version: 1\ngraphics:\n  ") +
+                                        key + ": " + value + "\n");
+      const auto loaded = LoadRuntimeConfig(MapEnvironment(), file);
+      if (std::string(value) == "sometimes") {
+        EXPECT_FALSE(loaded);
+        EXPECT_NE(loaded.error.find(key), std::string::npos);
+        continue;
+      }
+      ASSERT_TRUE(loaded) << loaded.error;
+      const bool enabled = std::string(value) == "true";
+      EXPECT_EQ(std::string(key) == "show_fps" ? loaded.config.show_fps()
+                                               : loaded.config.mangohud(),
+                enabled);
+      std::string error;
+      ASSERT_TRUE(ExportRuntimeConfigEnvironment(loaded.config, &error))
+          << error;
+      EXPECT_STREQ(getenv(variable.c_str()), enabled ? "1" : "0");
+    }
+  }
+  unsetenv("MOCKTAIL_SHOW_FPS");
+  unsetenv("MOCKTAIL_MANGOHUD");
 }
 
 TEST(RuntimeConfigFileTest, RejectsNonBooleanPerformancePolicy) {

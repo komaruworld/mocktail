@@ -110,6 +110,10 @@ class RuntimeConfig {
   const FrameRatePolicy& frame_rate() const { return frame_rate_; }
   const std::string& vsync_mode() const { return vsync_mode_; }
   const std::string& present_mode() const { return present_mode_; }
+  // Shows the frame rate measured by Mocktail in the window title.
+  bool show_fps() const { return show_fps_; }
+  // Requests the MangoHud Vulkan overlay inside the game image.
+  bool mangohud() const { return mangohud_; }
   static bool IsValidPresentMode(std::string_view mode) {
     return mode == "auto" || mode == "fifo" || mode == "mailbox" ||
            mode == "immediate";
@@ -166,6 +170,8 @@ class RuntimeConfig {
   FrameRatePolicy frame_rate_;
   std::string vsync_mode_ = "auto";
   std::string present_mode_ = "auto";
+  bool show_fps_ = false;
+  bool mangohud_ = false;
   PerformancePolicy performance_;
   std::string audio_output_device_ = "default";
   bool audio_output_device_valid_ = true;
