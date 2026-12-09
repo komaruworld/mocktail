@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "mocktail/graphics/angle_probe.h"
+#include "mocktail/graphics/frame_rate_badge.h"
 #include "mocktail/graphics/gles_text_overlay_compositor.h"
 #include "mocktail/graphics/present_mode_policy.h"
 #include "mocktail/platform/display_refresh_capabilities.h"
@@ -159,6 +160,8 @@ static InputPumpPacer g_input_pump_pacer;
 // graphics.show_fps: frame rate measured by Mocktail, shown in the title.
 static std::atomic<bool> g_show_fps{false};
 static FrameRateMeter g_frame_rate_meter;
+// Drawn into the game image by the Vulkan compositor (frame_rate_badge.h).
+static FrameRateOverlayText g_frame_rate_overlay_text;
 static std::string g_base_window_title;
 static unsigned g_frame_rate_samples = 0;
 static PresentLifecycleGate g_present_lifecycle;
@@ -1137,6 +1140,7 @@ bool Init(int width, int height, const char* title) {
   g_show_fps.store(StringEquals(GetEnvNonEmpty("MOCKTAIL_SHOW_FPS"), "1"),
                    std::memory_order_relaxed);
   g_frame_rate_meter.Reset();
+  g_frame_rate_overlay_text.Clear();
   g_frame_rate_samples = 0;
 
   if (!ConfigureGraphicsBackendBeforeSDL()) {
@@ -2288,6 +2292,7 @@ void MaybeUpdateFrameRateTitle() {
   }
   const std::string title = FormatFrameRateTitle(g_base_window_title, sample);
   (void)SDL_SetWindowTitle(g_state.sdl_window, title.c_str());
+  g_frame_rate_overlay_text.Publish(FormatFrameRateOverlay(sample));
   if (++g_frame_rate_samples % 20 == 0) {
     fprintf(stderr, "  [perf] fps=%.1f slowest_frame_ms=%.1f\n",
             sample.frames_per_second, sample.slowest_frame_ms);
@@ -2593,6 +2598,7 @@ void Shutdown() {
   // context is on another thread, destroying that context releases its GL
   // resources below.
   g_gles_text_overlay.reset();
+  g_frame_rate_overlay_text.Clear();
   if (!g_state.direct_vulkan && g_state.egl_context != nullptr) {
     SDL_GL_MakeCurrent(g_state.sdl_window, nullptr);
   }
@@ -2649,3 +2655,18 @@ void ClearFullscreenStateSyncCallback() { g_fullscreen_state_sync.Clear(); }
 
 }  // namespace window
 }  // namespace mocktail
+
+extern "C" std::uint64_t mocktail_frame_rate_overlay_revision() {
+  if (!mocktail::window::g_show_fps.load(std::memory_order_relaxed)) {
+    return 0;
+  }
+  return mocktail::window::g_frame_rate_overlay_text.revision();
+}
+
+extern "C" std::uint64_t mocktail_frame_rate_overlay_copy(
+    char* text, std::size_t capacity) {
+  if (!mocktail::window::g_show_fps.load(std::memory_order_relaxed)) {
+    return 0;
+  }
+  return mocktail::window::g_frame_rate_overlay_text.Copy(text, capacity);
+}

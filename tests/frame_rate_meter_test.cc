@@ -73,6 +73,61 @@ TEST(FrameRateMeterTest, FormatsTheWindowTitle) {
             "Mocktail — Roblox | 60 FPS | max 33 ms");
 }
 
+TEST(FrameRateMeterTest, FormatsTheBadgeWithFixedWidthFields) {
+  FrameRateSample sample;
+  sample.frames_per_second = 59.6;
+  sample.slowest_frame_ms = 17.2;
+  EXPECT_EQ(FormatFrameRateOverlay(sample), " 60 FPS | max  17 ms");
+  sample.frames_per_second = 144.0;
+  sample.slowest_frame_ms = 120.0;
+  EXPECT_EQ(FormatFrameRateOverlay(sample), "144 FPS | max 120 ms");
+}
+
+TEST(FrameRateOverlayTextTest, StartsHiddenAndCopiesPublishedText) {
+  FrameRateOverlayText overlay;
+  char text[32] = {};
+  EXPECT_EQ(overlay.revision(), 0u);
+  EXPECT_EQ(overlay.Copy(text, sizeof(text)), 0u);
+
+  overlay.Publish(" 60 FPS | max  17 ms");
+  const uint64_t revision = overlay.revision();
+  EXPECT_NE(revision, 0u);
+  EXPECT_EQ(overlay.Copy(text, sizeof(text)), revision);
+  EXPECT_STREQ(text, " 60 FPS | max  17 ms");
+}
+
+TEST(FrameRateOverlayTextTest, ChangesRevisionOnlyWhenTheTextChanges) {
+  FrameRateOverlayText overlay;
+  overlay.Publish("60 FPS");
+  const uint64_t first = overlay.revision();
+  overlay.Publish("60 FPS");
+  EXPECT_EQ(overlay.revision(), first);
+  overlay.Publish("61 FPS");
+  EXPECT_NE(overlay.revision(), first);
+}
+
+TEST(FrameRateOverlayTextTest, NeverReusesARevisionAfterClear) {
+  FrameRateOverlayText overlay;
+  overlay.Publish("60 FPS");
+  const uint64_t before = overlay.revision();
+  overlay.Clear();
+  EXPECT_EQ(overlay.revision(), 0u);
+  overlay.Publish("60 FPS");
+  EXPECT_NE(overlay.revision(), 0u);
+  EXPECT_NE(overlay.revision(), before);
+}
+
+TEST(FrameRateOverlayTextTest, RefusesBuffersThatAreTooSmall) {
+  FrameRateOverlayText overlay;
+  overlay.Publish("60 FPS");
+  char exact[7] = {};
+  char short_buffer[6] = {};
+  EXPECT_EQ(overlay.Copy(short_buffer, sizeof(short_buffer)), 0u);
+  EXPECT_EQ(overlay.Copy(nullptr, 64), 0u);
+  EXPECT_NE(overlay.Copy(exact, sizeof(exact)), 0u);
+  EXPECT_STREQ(exact, "60 FPS");
+}
+
 }  // namespace
 }  // namespace window
 }  // namespace mocktail

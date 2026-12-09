@@ -565,6 +565,7 @@ endif()
 add_executable(vulkan_text_overlay_compositor_test
   vulkan_text_overlay_compositor_test.cc
   ${PROJECT_SOURCE_DIR}/src/graphics/vulkan_text_overlay_compositor.cc
+  ${PROJECT_SOURCE_DIR}/src/graphics/frame_rate_badge.cc
 )
 target_link_libraries(vulkan_text_overlay_compositor_test PRIVATE
   Mocktail::SdlVulkanWsi
@@ -573,6 +574,16 @@ target_link_libraries(vulkan_text_overlay_compositor_test PRIVATE
   ${CMAKE_DL_LIBS}
 )
 mocktail_apply_compile_options(vulkan_text_overlay_compositor_test)
+
+add_executable(frame_rate_badge_test
+  frame_rate_badge_test.cc
+  ${PROJECT_SOURCE_DIR}/src/graphics/frame_rate_badge.cc
+)
+target_include_directories(frame_rate_badge_test PRIVATE
+  ${PROJECT_SOURCE_DIR}/include
+)
+target_link_libraries(frame_rate_badge_test PRIVATE GTest::gtest_main)
+mocktail_apply_compile_options(frame_rate_badge_test)
 
 add_executable(video_driver_policy_test
   video_driver_policy_test.cc
@@ -1064,6 +1075,7 @@ gtest_discover_tests(input_pump_pacer_test)
 gtest_discover_tests(vulkan_surface_recovery_gate_test)
 gtest_discover_tests(vulkan_present_progress_gate_test)
 gtest_discover_tests(vulkan_text_overlay_compositor_test)
+gtest_discover_tests(frame_rate_badge_test)
 gtest_discover_tests(video_driver_policy_test)
 gtest_discover_tests(window_surface_lifecycle_test)
 gtest_discover_tests(window_creation_policy_test)
