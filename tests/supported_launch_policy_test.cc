@@ -294,6 +294,23 @@ TEST(GraphicsLaunchPolicyTest, RespectsExplicitDriverAndTextureOverrides) {
   }
 }
 
+TEST(GraphicsLaunchPolicyTest, RequestsMesaEtc2ForRadvOrAmdOnlyHosts) {
+  EXPECT_TRUE(OnlyRadvManifests("/usr/share/vulkan/icd.d/radeon_icd.x86_64.json"));
+  EXPECT_TRUE(OnlyRadvManifests("/a/radeon_icd.json:/b/radeon_icd.i686.json"));
+  EXPECT_FALSE(OnlyRadvManifests("/a/radeon_icd.json:/b/intel_icd.json"));
+  EXPECT_FALSE(OnlyRadvManifests(""));
+
+  // A pinned driver list decides on its own.
+  EXPECT_TRUE(ShouldRequestMesaEtc2("/a/radeon_icd.json", false, true, true));
+  EXPECT_FALSE(ShouldRequestMesaEtc2("/a/nvidia_icd.json", true, false, false));
+  // Unpinned: the loader can only pick RADV on an AMD-only host.
+  EXPECT_TRUE(ShouldRequestMesaEtc2(nullptr, true, false, false));
+  EXPECT_TRUE(ShouldRequestMesaEtc2("", true, false, false));
+  EXPECT_FALSE(ShouldRequestMesaEtc2(nullptr, true, true, false));
+  EXPECT_FALSE(ShouldRequestMesaEtc2(nullptr, true, false, true));
+  EXPECT_FALSE(ShouldRequestMesaEtc2(nullptr, false, false, false));
+}
+
 TEST(GraphicsLaunchPolicyTest, LeavesOtherDriversAndBackendsAlone) {
   ExpectEtc2Policy("/test/nvidia_icd.json", nullptr, nullptr, nullptr);
   ExpectEtc2Policy("/test/intel_icd.json", nullptr, nullptr, nullptr);

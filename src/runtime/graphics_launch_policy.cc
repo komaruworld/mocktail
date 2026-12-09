@@ -210,14 +210,17 @@ bool ApplyVulkanIcdPolicy(const HostGpus& gpus, std::string* error) {
          SetDefault("VK_ICD_FILENAMES", icd, error);
 }
 
-bool RadvIcdSelected() {
+const char* PinnedDriverManifests() {
   const char* manifests = std::getenv("VK_DRIVER_FILES");
   if (manifests == nullptr || manifests[0] == '\0') {
     manifests = std::getenv("VK_ICD_FILENAMES");
   }
-  if (manifests == nullptr || manifests[0] == '\0') {
-    return false;
-  }
+  return manifests != nullptr && manifests[0] != '\0' ? manifests : nullptr;
+}
+
+}  // namespace
+
+bool OnlyRadvManifests(std::string_view manifests) {
   std::string_view remaining(manifests);
   while (!remaining.empty()) {
     const std::size_t separator = remaining.find(':');
@@ -233,6 +236,16 @@ bool RadvIcdSelected() {
   }
   return false;
 }
+
+bool ShouldRequestMesaEtc2(const char* pinned_manifests, bool amd, bool intel,
+                           bool nvidia) {
+  if (pinned_manifests != nullptr && pinned_manifests[0] != '\0') {
+    return OnlyRadvManifests(pinned_manifests);
+  }
+  return amd && !intel && !nvidia;
+}
+
+namespace {
 
 bool UsesCpuTextureOptions() {
   for (const char* name : {"MOCKTAIL_TEXTURE_OVERRIDE_DIR",
@@ -336,7 +349,10 @@ bool ApplyGraphicsLaunchPolicy(const RuntimeConfig& config,
         !ApplyVulkanIcdPolicy(gpus, error)) {
       return false;
     }
-    if (RadvIcdSelected() &&
+    // Mesa decodes ETC2 on the GPU when asked. Without it Mocktail decodes
+    // every texture upload on the CPU, which stalls the render thread.
+    if (ShouldRequestMesaEtc2(PinnedDriverManifests(), gpus.amd, gpus.intel,
+                              gpus.nvidia) &&
         !SetDefault("vk_require_etc2",
                     UsesCpuTextureOptions() ? "false" : "true", error)) {
       return false;
