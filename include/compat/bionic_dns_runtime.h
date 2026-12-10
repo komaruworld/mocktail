@@ -24,7 +24,22 @@ struct BionicAddressInfo {
   BionicAddressInfo* ai_next = nullptr;
 };
 
+constexpr int kBionicAddressInfoBadFlags = 3;
 constexpr int kBionicAddressInfoNameNotFound = 8;
+
+// Bionic numbers getaddrinfo flags like NetBSD, and glibc gives some of those
+// bits other meanings: Bionic AI_ADDRCONFIG (0x400) is glibc AI_NUMERICSERV
+// and Bionic AI_NUMERICSERV (0x8) is glibc AI_V4MAPPED.
+constexpr int kBionicAiPassive = 0x1;
+constexpr int kBionicAiCanonName = 0x2;
+constexpr int kBionicAiNumericHost = 0x4;
+constexpr int kBionicAiNumericServ = 0x8;
+constexpr int kBionicAiAddrConfig = 0x400;
+
+// False for a flag Bionic rejects with EAI_BADFLAGS (anything outside its
+// AI_MASK), so the guest sees the same error it would on Android.
+bool HostAddressInfoFlags(int bionic_flags, int* host_flags) noexcept;
+int BionicAddressInfoFlags(int host_flags) noexcept;
 
 // Matches only upload infrastructure embedded in the supported Roblox
 // payloads (plus Backtrace's public service suffix). Ordinary Roblox API,

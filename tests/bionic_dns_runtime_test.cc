@@ -53,6 +53,57 @@ TEST(BionicDnsRuntimeTest, PreservesOrdinaryLocalDnsAndBionicLayout) {
   EXPECT_NE(BionicGetHostByName("localhost"), nullptr);
 }
 
+TEST(BionicDnsRuntimeTest, TranslatesBionicAddressInfoFlags) {
+  int host = -1;
+  ASSERT_TRUE(HostAddressInfoFlags(0, &host));
+  EXPECT_EQ(host, 0);
+  // Bionic AI_ADDRCONFIG shares its bit with glibc AI_NUMERICSERV.
+  ASSERT_TRUE(HostAddressInfoFlags(kBionicAiAddrConfig, &host));
+  EXPECT_EQ(host, AI_ADDRCONFIG);
+  ASSERT_TRUE(HostAddressInfoFlags(kBionicAiNumericServ, &host));
+  EXPECT_EQ(host, AI_NUMERICSERV);
+  ASSERT_TRUE(HostAddressInfoFlags(kBionicAiPassive | kBionicAiAddrConfig,
+                                   &host));
+  EXPECT_EQ(host, AI_PASSIVE | AI_ADDRCONFIG);
+  ASSERT_TRUE(HostAddressInfoFlags(
+      kBionicAiCanonName | kBionicAiNumericHost, &host));
+  EXPECT_EQ(host, AI_CANONNAME | AI_NUMERICHOST);
+
+  EXPECT_EQ(BionicAddressInfoFlags(AI_PASSIVE | AI_ADDRCONFIG),
+            kBionicAiPassive | kBionicAiAddrConfig);
+  EXPECT_EQ(BionicAddressInfoFlags(AI_NUMERICSERV), kBionicAiNumericServ);
+}
+
+TEST(BionicDnsRuntimeTest, RejectsFlagsOutsideBionicMaskLikeAndroid) {
+  // Bionic AI_ALL, AI_V4MAPPED_CFG and AI_V4MAPPED fail its AI_MASK check.
+  for (const int flag : {0x100, 0x200, 0x800}) {
+    EXPECT_FALSE(HostAddressInfoFlags(flag, nullptr)) << flag;
+    BionicAddressInfo hints;
+    hints.ai_flags = flag;
+    BionicAddressInfo* result = nullptr;
+    EXPECT_EQ(BionicGetAddressInfo("localhost", "80", &hints, &result),
+              kBionicAddressInfoBadFlags)
+        << flag;
+    EXPECT_EQ(result, nullptr);
+  }
+}
+
+TEST(BionicDnsRuntimeTest, HonorsBionicNumericServiceFlag) {
+  BionicAddressInfo hints;
+  hints.ai_flags = kBionicAiNumericServ;
+  hints.ai_socktype = SOCK_STREAM;
+  BionicAddressInfo* result = nullptr;
+  // Passed through untranslated, this bit was glibc AI_V4MAPPED and a
+  // service name was looked up anyway.
+  EXPECT_NE(BionicGetAddressInfo("localhost", "http", &hints, &result), 0);
+  EXPECT_EQ(result, nullptr);
+
+  ASSERT_EQ(BionicGetAddressInfo("localhost", "80", &hints, &result), 0);
+  ASSERT_NE(result, nullptr);
+  EXPECT_EQ(result->ai_flags & ~kBionicAiNumericServ, 0);
+  BionicFreeAddressInfo(result);
+}
+
 TEST(BionicDnsRuntimeTest, RejectsMissingResultStorage) {
   EXPECT_NE(BionicGetAddressInfo("localhost", "80", nullptr, nullptr), 0);
   BionicFreeAddressInfo(nullptr);
