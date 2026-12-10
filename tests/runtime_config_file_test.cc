@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -200,6 +201,87 @@ TEST(RuntimeConfigBootstrapTest,
         << documented_setting;
   }
   EXPECT_EQ(defaults.find("testing_latest_only"), std::string::npos);
+  EXPECT_TRUE(IsShippedRuntimeConfig(defaults))
+      << "append 0x" << std::hex << RuntimeConfigFingerprint(defaults)
+      << "ULL to kShippedRuntimeConfigFingerprints";
+}
+
+std::filesystem::path EarlierRuntimeConfigFixture() {
+  return std::filesystem::path(MOCKTAIL_TEST_SOURCE_DIR) /
+         "tests/fixtures/earlier_runtime_config.yaml";
+}
+
+TEST(RuntimeConfigBootstrapTest, RefreshesAnUneditedEarlierConfiguration) {
+  const std::string earlier = ReadFile(EarlierRuntimeConfigFixture());
+  ASSERT_TRUE(IsShippedRuntimeConfig(earlier));
+  ASSERT_NE(earlier, DefaultRuntimeConfigYaml());
+  TemporaryDirectory temporary;
+  const std::filesystem::path file = temporary.Write(earlier);
+  ASSERT_EQ(chmod(file.c_str(), 0644), 0);
+
+  const RuntimeConfigBootstrapResult bootstrapped =
+      EnsureRuntimeConfigFile(file);
+
+  ASSERT_TRUE(bootstrapped) << bootstrapped.error;
+  EXPECT_TRUE(bootstrapped.refreshed());
+  EXPECT_TRUE(bootstrapped.warning.empty()) << bootstrapped.warning;
+  EXPECT_EQ(ReadFile(file), DefaultRuntimeConfigYaml());
+  struct stat metadata = {};
+  ASSERT_EQ(lstat(file.c_str(), &metadata), 0);
+  EXPECT_EQ(metadata.st_mode & 0777, 0600);
+  std::size_t entries = 0;
+  for (const auto& entry :
+       std::filesystem::directory_iterator(temporary.path())) {
+    (void)entry;
+    ++entries;
+  }
+  EXPECT_EQ(entries, 1u) << "temporary file left behind";
+
+  const RuntimeConfigBootstrapResult again = EnsureRuntimeConfigFile(file);
+  ASSERT_TRUE(again) << again.error;
+  EXPECT_EQ(again.status, RuntimeConfigBootstrapStatus::kPreservedExisting);
+}
+
+TEST(RuntimeConfigBootstrapTest, PreservesAnEditedEarlierConfiguration) {
+  std::string edited = ReadFile(EarlierRuntimeConfigFixture());
+  const std::size_t setting = edited.find("show_fps: false");
+  ASSERT_NE(setting, std::string::npos);
+  edited.replace(setting, 15, "show_fps: true");
+  ASSERT_FALSE(IsShippedRuntimeConfig(edited));
+  TemporaryDirectory temporary;
+  const std::filesystem::path file = temporary.Write(edited);
+
+  const RuntimeConfigBootstrapResult bootstrapped =
+      EnsureRuntimeConfigFile(file);
+
+  ASSERT_TRUE(bootstrapped) << bootstrapped.error;
+  EXPECT_EQ(bootstrapped.status,
+            RuntimeConfigBootstrapStatus::kPreservedExisting);
+  EXPECT_EQ(ReadFile(file), edited);
+}
+
+TEST(RuntimeConfigBootstrapTest, KeepsAnUneditedConfigurationItCannotReplace) {
+  TemporaryDirectory temporary;
+  const std::filesystem::path directory = temporary.path() / "locked";
+  ASSERT_TRUE(std::filesystem::create_directory(directory));
+  const std::filesystem::path file = directory / "config.yaml";
+  std::ofstream(file, std::ios::binary)
+      << ReadFile(EarlierRuntimeConfigFixture());
+  ASSERT_EQ(chmod(directory.c_str(), 0500), 0);
+  if (access(directory.c_str(), W_OK) == 0) {
+    (void)chmod(directory.c_str(), 0700);
+    GTEST_SKIP() << "permissions are not enforced for this user";
+  }
+
+  const RuntimeConfigBootstrapResult bootstrapped =
+      EnsureRuntimeConfigFile(file);
+  ASSERT_EQ(chmod(directory.c_str(), 0700), 0);
+
+  ASSERT_TRUE(bootstrapped) << bootstrapped.error;
+  EXPECT_EQ(bootstrapped.status,
+            RuntimeConfigBootstrapStatus::kPreservedExisting);
+  EXPECT_FALSE(bootstrapped.warning.empty());
+  EXPECT_EQ(ReadFile(file), ReadFile(EarlierRuntimeConfigFixture()));
 }
 
 TEST(RuntimeConfigBootstrapTest, PreservesExistingRegularFile) {

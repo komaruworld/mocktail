@@ -1,5 +1,7 @@
 # Mocktail configuration.
-# The file is created once with mode 0600. Mocktail never replaces your edits.
+# Created with mode 0600. Until you edit this file, Mocktail rewrites it when
+# its defaults change, so it keeps the current ones. Once you edit it,
+# Mocktail never replaces your edits.
 
 # Integer: configuration schema version. Only version 1 is supported.
 version: 1
