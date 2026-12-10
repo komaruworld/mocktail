@@ -3,7 +3,9 @@
 
 Roblox applies an override only when its prefix matches the kind the flag is
 registered with: "FFlag"/"FInt" for a static flag, "DFFlag"/"DFInt" for a
-dynamic one. A value sent under the other prefix is dropped without a word.
+dynamic one. A value sent under the other prefix is dropped without a word:
+every flag is registered in JNI_OnLoad, before Roblox is handed the overrides,
+so none of them can still be claimed by a later registration.
 This script reads the registration code of an x86_64 libroblox.so and
 reports, for every override found in the sources:
 
