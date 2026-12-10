@@ -217,11 +217,16 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
     const std::string workers = std::to_string(render_worker_count);
     const std::string async_minimum =
         std::to_string(std::min(render_worker_count, kMaximumAsyncMinimum));
-    const std::array<ClientSetting, 4> physics_settings = {{
+    // Roblox splits the collision narrow phase across workers only above this
+    // many contact pairs. Its live Android settings raise the cutoff to 500,
+    // keeping busy scenes on one core; 50 is the value compiled into Roblox
+    // 2.742.1059 and sent by its live desktop settings.
+    const std::array<ClientSetting, 5> physics_settings = {{
         {"FIntTaskSchedulerThreadMin", "0"},
         {"FIntTaskSchedulerAsyncTasksMinimumThreadCount", async_minimum},
         {"FIntTaskSchedulerAutoThreadLimit", workers},
         {"DFIntSimMidPhaseContactPipelineBatchSize", "128"},
+        {"DFIntParallelNarrowPhaseSerialCutoff", "50"},
     }};
     if (!apply_settings(physics_settings)) {
       return false;

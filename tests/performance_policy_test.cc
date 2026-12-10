@@ -253,6 +253,7 @@ TEST(PerformancePolicyTest, LatencyModePreservesRobloxManagedWorkerPools) {
   EXPECT_FALSE(parsed.contains("FIntTaskSchedulerAutoThreadLimit"));
   EXPECT_FALSE(parsed.contains("FIntSmoothClusterTaskQueueMaxParallelTasks"));
   EXPECT_FALSE(parsed.contains("FIntOcclusionWorkerThreadCount"));
+  EXPECT_FALSE(parsed.contains("DFIntParallelNarrowPhaseSerialCutoff"));
 }
 
 TEST(PerformancePolicyTest, ThroughputModeUsesEveryPhysicalCore) {
@@ -271,6 +272,8 @@ TEST(PerformancePolicyTest, ThroughputModeUsesEveryPhysicalCore) {
   EXPECT_EQ(parsed.at("FIntTaskSchedulerAutoThreadLimit"), "14");
   EXPECT_EQ(parsed.at("FIntTaskSchedulerAsyncTasksMinimumThreadCount"), "3");
   EXPECT_EQ(parsed.at("DFIntSimMidPhaseContactPipelineBatchSize"), "128");
+  // Roblox's desktop cutoff; the live Android settings send 500.
+  EXPECT_EQ(parsed.at("DFIntParallelNarrowPhaseSerialCutoff"), "50");
   EXPECT_EQ(parsed.at("FIntSmoothClusterTaskQueueMaxParallelTasks"), "14");
   EXPECT_EQ(parsed.at("FIntOcclusionWorkerThreadCount"), "7");
 }
