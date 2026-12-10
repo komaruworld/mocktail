@@ -1220,6 +1220,18 @@ TEST_F(JniVmTest, NewStringUtfIsObjectFieldCompatible) {
   env->GetStringUTFRegion(stored, 5, 8, region);
   EXPECT_STREQ(region, "mocktail");
 
+  // Android ends the region with a NUL, including an empty one.
+  char dirty_region[9];
+  std::memset(dirty_region, 'x', sizeof(dirty_region));
+  env->GetStringUTFRegion(stored, 5, 4, dirty_region);
+  EXPECT_STREQ(dirty_region, "mock");
+  std::memset(dirty_region, 'x', sizeof(dirty_region));
+  env->GetStringUTFRegion(stored, 28, 0, dirty_region);
+  EXPECT_STREQ(dirty_region, "");
+  std::memset(dirty_region, 'x', sizeof(dirty_region));
+  env->GetStringUTFRegion(stored, 28, 1, dirty_region);
+  EXPECT_EQ(dirty_region[0], 'x');
+
   const jchar *chars = env->GetStringChars(stored, nullptr);
   ASSERT_NE(chars, nullptr);
   EXPECT_EQ(chars[0], static_cast<jchar>('/'));
