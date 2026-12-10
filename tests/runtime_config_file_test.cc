@@ -145,8 +145,9 @@ TEST(RuntimeConfigBootstrapTest,
            "# frame_rate_limit: -1",
            "# Optional presentation synchronization override: auto, on, or "
            "off.\n  # vsync: off",
-           "# physical CPU core. A place's Lua/main thread can still remain "
-           "serial.\n  multithreaded_rendering: false",
+           "# does this, and latency keeps Roblox's own sizes, so both ignore "
+           "it. A\n  # place's Lua/main thread can still remain serial.\n  "
+           "multithreaded_rendering: false",
            "# \"Roblox | 60 FPS | max 17 ms\". Also logged every 10 seconds.\n  "
            "show_fps: true",
            "# Right Shift+F12 toggles it.\n  mangohud: false",

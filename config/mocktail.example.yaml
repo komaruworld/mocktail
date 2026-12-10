@@ -69,8 +69,10 @@ graphics:
   mangohud: false
 
 performance:
-  # Boolean (default: false): size Roblox scheduler/render queues from every
-  # physical CPU core. A place's Lua/main thread can still remain serial.
+  # Boolean (default: false): with physics_worker_mode auto, size Roblox
+  # scheduler/render queues from every physical CPU core. throughput already
+  # does this, and latency keeps Roblox's own sizes, so both ignore it. A
+  # place's Lua/main thread can still remain serial.
   multithreaded_rendering: false
   # String (default: throughput): `throughput` makes every physical core
   # available to Roblox worker pools; `latency` preserves Roblox-managed pool

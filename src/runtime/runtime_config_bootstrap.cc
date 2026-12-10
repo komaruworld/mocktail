@@ -92,8 +92,10 @@ graphics:
   mangohud: false
 
 performance:
-  # Boolean (default: false): size Roblox scheduler/render queues from every
-  # physical CPU core. A place's Lua/main thread can still remain serial.
+  # Boolean (default: false): with physics_worker_mode auto, size Roblox
+  # scheduler/render queues from every physical CPU core. throughput already
+  # does this, and latency keeps Roblox's own sizes, so both ignore it. A
+  # place's Lua/main thread can still remain serial.
   multithreaded_rendering: false
   # String (default: throughput): `throughput` makes every physical core
   # available to Roblox worker pools; `latency` preserves Roblox-managed pool
@@ -207,7 +209,7 @@ constexpr std::uint64_t kShippedRuntimeConfigFingerprints[] = {
     0x7cb97eb3347773d4ULL, 0xd390db1bcd087610ULL, 0xde81618c189d8aceULL,
     0xf1f1e035fab3ff65ULL, 0xb9b8fed12a7a9196ULL, 0x22541174762a521fULL,
     0xf563b5eff0580dc9ULL, 0x849404d47f0e9ec8ULL, 0xe184c81b342c47f0ULL,
-    0x73337385197c5ed0ULL,
+    0x73337385197c5ed0ULL, 0x545ae9cea0d80c35ULL,
 };
 
 // Every first-run configuration is far smaller than this.
