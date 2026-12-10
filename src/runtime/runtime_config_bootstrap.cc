@@ -80,11 +80,11 @@ graphics:
   # presentation override, native Wayland auto uses mailbox when supported.
   # Roblox's Basic Settings continue to control the frame-rate cap.
   # present_mode: auto
-  # Boolean (default: false): show the frame rate measured by Mocktail in a
+  # Boolean (default: true): show the frame rate measured by Mocktail in a
   # small badge in the top-right corner of the game image (direct-vulkan), and
   # with the slowest frame of the last half second in the window title, e.g.
   # "Roblox | 60 FPS | max 17 ms". Also logged every 10 seconds.
-  show_fps: false
+  show_fps: true
   # Boolean (default: false): draw the MangoHud overlay inside the game image
   # (direct-vulkan only). MangoHud must be installed: the mangohud package, or
   # the Flatpak extension org.freedesktop.Platform.VulkanLayer.MangoHud.
@@ -207,6 +207,7 @@ constexpr std::uint64_t kShippedRuntimeConfigFingerprints[] = {
     0x7cb97eb3347773d4ULL, 0xd390db1bcd087610ULL, 0xde81618c189d8aceULL,
     0xf1f1e035fab3ff65ULL, 0xb9b8fed12a7a9196ULL, 0x22541174762a521fULL,
     0xf563b5eff0580dc9ULL, 0x849404d47f0e9ec8ULL, 0xe184c81b342c47f0ULL,
+    0x73337385197c5ed0ULL,
 };
 
 // Every first-run configuration is far smaller than this.

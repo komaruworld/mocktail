@@ -106,7 +106,7 @@ TEST(RuntimeConfigBootstrapTest, CreatesCompletePrivateFirstRunFile) {
   EXPECT_EQ(loaded.config.frame_rate().mode, FrameRateLimitMode::kUnmanaged);
   EXPECT_EQ(loaded.config.vsync_mode(), "auto");
   EXPECT_EQ(loaded.config.present_mode(), "auto");
-  EXPECT_FALSE(loaded.config.show_fps());
+  EXPECT_TRUE(loaded.config.show_fps());
   EXPECT_FALSE(loaded.config.mangohud());
   EXPECT_FALSE(loaded.config.performance().multithreaded_rendering);
   EXPECT_EQ(loaded.config.performance().memory_limit_mb, 0U);
@@ -147,6 +147,9 @@ TEST(RuntimeConfigBootstrapTest,
            "off.\n  # vsync: off",
            "# physical CPU core. A place's Lua/main thread can still remain "
            "serial.\n  multithreaded_rendering: false",
+           "# \"Roblox | 60 FPS | max 17 ms\". Also logged every 10 seconds.\n  "
+           "show_fps: true",
+           "# Right Shift+F12 toggles it.\n  mangohud: false",
            "# sizes and coalesces midphase work. Supported: auto, latency, "
            "throughput.\n  physics_worker_mode: throughput",
            "# Integer MiB (default: 0): hard RAM cap for the Mocktail process "
@@ -349,6 +352,7 @@ TEST(RuntimeConfigFileTest, UsesDefaultsWhenFileDoesNotExist) {
   EXPECT_EQ(loaded.config.graphics_backend(), GraphicsBackend::kVulkan);
   EXPECT_EQ(loaded.config.theme_mode(), "roblox");
   EXPECT_FALSE(loaded.config.use_libsecret());
+  EXPECT_TRUE(loaded.config.show_fps());
   EXPECT_EQ(loaded.config.roblox_library_path(), "rbx_bin/libroblox.so");
 }
 

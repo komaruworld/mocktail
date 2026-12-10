@@ -170,7 +170,7 @@ class RuntimeConfig {
   FrameRatePolicy frame_rate_;
   std::string vsync_mode_ = "auto";
   std::string present_mode_ = "auto";
-  bool show_fps_ = false;
+  bool show_fps_ = true;
   bool mangohud_ = false;
   PerformancePolicy performance_;
   std::string audio_output_device_ = "default";

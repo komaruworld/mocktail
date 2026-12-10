@@ -1137,7 +1137,7 @@ bool Init(int width, int height, const char* title) {
   g_fullscreen_menu_request_gate.Reset();
   g_real_swap_count.store(0, std::memory_order_relaxed);
   g_base_window_title = title ? title : "Mocktail — Roblox";
-  g_show_fps.store(StringEquals(GetEnvNonEmpty("MOCKTAIL_SHOW_FPS"), "1"),
+  g_show_fps.store(!StringEquals(GetEnvNonEmpty("MOCKTAIL_SHOW_FPS"), "0"),
                    std::memory_order_relaxed);
   g_frame_rate_meter.Reset();
   g_frame_rate_overlay_text.Clear();
