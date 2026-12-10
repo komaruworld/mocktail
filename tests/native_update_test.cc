@@ -1027,10 +1027,11 @@ TEST(ShippedMetadataTest, ReferenceSidecarDescribesASupportedProfile) {
       root / "config/roblox_host_abi_reference.json");
   ASSERT_TRUE(identity) << identity.error;
   std::string sidecar_abi = "x86_64";
-  for (const auto& entry :
-       nlohmann::json::parse(
-           ReadFile(root / "config/roblox_compatibility.json"))
-           .at("profiles")) {
+  // Named so the document outlives the loop: a temporary would be destroyed
+  // before the first iteration reads the profiles it owns.
+  const nlohmann::json compatibility = nlohmann::json::parse(
+      ReadFile(root / "config/roblox_compatibility.json"));
+  for (const auto& entry : compatibility.at("profiles")) {
     if (entry.value("elf_build_id", "") == identity.elf_build_id) {
       sidecar_abi = entry.value("abi", "x86_64");
     }
