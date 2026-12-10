@@ -625,6 +625,11 @@ TEST(OpenSlQueueTest, GetStatePollsWhilePlaybackReleasesBuffers) {
   opensl_abi::AndroidSimpleBufferQueueState queued{};
   ASSERT_EQ((*queue)->GetState(queue, &queued), opensl_abi::kResultSuccess);
   EXPECT_EQ(queued.count, 1u);
+  // Release only once the poller is running, or the whole release can finish
+  // before the thread is first scheduled and nothing polls concurrently.
+  while (polls.load(std::memory_order_relaxed) == 0) {
+    std::this_thread::yield();
+  }
   controlled_view->ReleaseOne();
   {
     std::unique_lock<std::mutex> lock(probe.mutex);
