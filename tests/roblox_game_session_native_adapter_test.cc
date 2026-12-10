@@ -107,6 +107,7 @@ struct Probe {
   std::condition_variable pause_condition;
   const JNINativeInterface_* base_functions = nullptr;
   JNINativeInterface_ proxy_functions{};
+  std::once_flag proxy_once;
 };
 
 Probe* g_probe = nullptr;
@@ -222,14 +223,19 @@ void PrepareEnvironment(void* context) {
   ASSERT_NE(pair, nullptr);
   pair->first->RestoreFunctions();
   JNIEnv* env = pair->first->GetJNIEnv();
-  pair->second->base_functions = env->functions;
-  pair->second->proxy_functions = *env->functions;
-  pair->second->proxy_functions.NewGlobalRef = ProxyNewGlobalRef;
-  pair->second->proxy_functions.DeleteGlobalRef = ProxyDeleteGlobalRef;
-  pair->second->proxy_functions.ExceptionCheck = ProxyExceptionCheck;
-  pair->second->proxy_functions.ExceptionClear = ProxyExceptionClear;
-  env->functions = &pair->second->proxy_functions;
-  ++pair->second->prepare_count;
+  Probe* probe = pair->second;
+  // Every thread calls through this one table, so it is built only once:
+  // rebuilding it here would race with a call another thread is making.
+  std::call_once(probe->proxy_once, [probe, env] {
+    probe->base_functions = env->functions;
+    probe->proxy_functions = *env->functions;
+    probe->proxy_functions.NewGlobalRef = ProxyNewGlobalRef;
+    probe->proxy_functions.DeleteGlobalRef = ProxyDeleteGlobalRef;
+    probe->proxy_functions.ExceptionCheck = ProxyExceptionCheck;
+    probe->proxy_functions.ExceptionClear = ProxyExceptionClear;
+  });
+  env->functions = &probe->proxy_functions;
+  ++probe->prepare_count;
 }
 
 RobloxGameSessionSymbols Symbols() {

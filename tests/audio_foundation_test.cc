@@ -376,11 +376,15 @@ TEST(SdlAudioSinkTest, ReleasesBorrowedBufferWhenStreamIsCleared) {
   ASSERT_TRUE(status.ok()) << status.message();
   ASSERT_TRUE(sink->Clear().ok());
 
-  std::unique_lock<std::mutex> lock(probe.mutex);
-  ASSERT_TRUE(
-      probe.cv.wait_for(lock, 2s, [&probe] { return probe.calls == 1; }));
-  EXPECT_EQ(probe.data, samples.data());
-  EXPECT_EQ(probe.size, samples.size() * sizeof(samples.front()));
+  {
+    // SDL calls BufferReleased with its stream lock held, so the probe lock
+    // must be dropped before the sink goes back into SDL.
+    std::unique_lock<std::mutex> lock(probe.mutex);
+    ASSERT_TRUE(
+        probe.cv.wait_for(lock, 2s, [&probe] { return probe.calls == 1; }));
+    EXPECT_EQ(probe.data, samples.data());
+    EXPECT_EQ(probe.size, samples.size() * sizeof(samples.front()));
+  }
   sink->Shutdown();
   sink.reset();
   EXPECT_TRUE(ShutdownSdlAudioSubsystem().ok());
@@ -621,6 +625,11 @@ TEST(OpenSlQueueTest, GetStatePollsWhilePlaybackReleasesBuffers) {
   opensl_abi::AndroidSimpleBufferQueueState queued{};
   ASSERT_EQ((*queue)->GetState(queue, &queued), opensl_abi::kResultSuccess);
   EXPECT_EQ(queued.count, 1u);
+  // Release only once the poller is running, or the whole release can finish
+  // before the thread is first scheduled and nothing polls concurrently.
+  while (polls.load(std::memory_order_relaxed) == 0) {
+    std::this_thread::yield();
+  }
   controlled_view->ReleaseOne();
   {
     std::unique_lock<std::mutex> lock(probe.mutex);
@@ -637,6 +646,9 @@ TEST(OpenSlQueueTest, GetStatePollsWhilePlaybackReleasesBuffers) {
   ASSERT_EQ((*queue)->GetState(queue, &drained), opensl_abi::kResultSuccess);
   EXPECT_EQ(drained.count, 0u);
   EXPECT_EQ(drained.index, 1u);
+  // The callback thread may still be notifying the probe, which is destroyed
+  // before the adapter.
+  adapter->Shutdown();
 }
 
 TEST(OpenSlQueueTest, RecorderIsExplicitlyUnsupported) {

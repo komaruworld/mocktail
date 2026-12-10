@@ -1220,6 +1220,18 @@ TEST_F(JniVmTest, NewStringUtfIsObjectFieldCompatible) {
   env->GetStringUTFRegion(stored, 5, 8, region);
   EXPECT_STREQ(region, "mocktail");
 
+  // Android ends the region with a NUL, including an empty one.
+  char dirty_region[9];
+  std::memset(dirty_region, 'x', sizeof(dirty_region));
+  env->GetStringUTFRegion(stored, 5, 4, dirty_region);
+  EXPECT_STREQ(dirty_region, "mock");
+  std::memset(dirty_region, 'x', sizeof(dirty_region));
+  env->GetStringUTFRegion(stored, 28, 0, dirty_region);
+  EXPECT_STREQ(dirty_region, "");
+  std::memset(dirty_region, 'x', sizeof(dirty_region));
+  env->GetStringUTFRegion(stored, 28, 1, dirty_region);
+  EXPECT_EQ(dirty_region[0], 'x');
+
   const jchar *chars = env->GetStringChars(stored, nullptr);
   ASSERT_NE(chars, nullptr);
   EXPECT_EQ(chars[0], static_cast<jchar>('/'));
@@ -1258,6 +1270,27 @@ TEST_F(JniVmTest, JniStringsPreserveUtf16SurrogatePairsAndModifiedUtf8) {
   env->GetStringRegion(value, 0, 3, utf16_region);
   EXPECT_EQ(std::vector<jchar>(utf16_region, utf16_region + 3),
             std::vector<jchar>(unicode, unicode + 3));
+}
+
+TEST_F(JniVmTest, ReportsAReferenceTableThatKeepsFilling) {
+  JNIEnv *env = vm_->GetJNIEnv();
+  // Half of the 100000 handles the pseudo-VM can hand out.
+  constexpr int kHalfTheTable = 50000;
+  std::vector<jstring> held;
+  held.reserve(kHalfTheTable);
+
+  testing::internal::CaptureStderr();
+  for (int index = 0; index < kHalfTheTable; ++index) {
+    held.push_back(env->NewStringUTF("held"));
+  }
+  const std::string output = testing::internal::GetCapturedStderr();
+  for (auto it = held.rbegin(); it != held.rend(); ++it) {
+    env->DeleteLocalRef(*it);
+  }
+
+  EXPECT_NE(output.find("reference table 50% full"), std::string::npos)
+      << output;
+  EXPECT_EQ(output.find("75% full"), std::string::npos) << output;
 }
 
 TEST_F(JniVmTest, NewStringUtfAcceptsUnicodeAndUsesJniModifiedUtf8) {

@@ -600,6 +600,14 @@ SessionLog SessionLog::Start(const Environment& environment,
     return result;
   }
 
+  // A full pipe blocks whichever engine thread logs next until the writer
+  // process has caught up, for instance behind a slow terminal. The default
+  // 64 KiB is a few hundred lines; ask for the 1 MiB an unprivileged process
+  // may have. A refusal only leaves the default in place.
+  constexpr int kLogPipeBytes = 1 << 20;
+  (void)fcntl(stdout_pipe[1], F_SETPIPE_SZ, kLogPipeBytes);
+  (void)fcntl(stderr_pipe[1], F_SETPIPE_SZ, kLogPipeBytes);
+
   const pid_t child = fork();
   if (child < 0) {
     result.error_ =

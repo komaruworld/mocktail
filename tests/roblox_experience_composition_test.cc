@@ -380,8 +380,6 @@ void Foreground(JNIEnv* env, jclass, jboolean enabled, jstring reason) {
 }
 
 jint Start(JNIEnv* env, jclass, jobject params) {
-  ++g_probe->starts;
-  g_probe->start_entered.store(true);
   jclass clazz = env->GetObjectClass(params);
   jfieldID place = env->GetFieldID(clazz, "placeId", "J");
   g_probe->started_place = env->GetLongField(params, place);
@@ -393,6 +391,10 @@ jint Start(JNIEnv* env, jclass, jobject params) {
   g_probe->surface_width =
       env->GetIntField(surface, env->GetFieldID(surface_class, "width", "I"));
   env->DeleteLocalRef(clazz);
+  // Tests wait on these two from another thread and then read the fields
+  // above, so they are published only once those are written.
+  ++g_probe->starts;
+  g_probe->start_entered.store(true);
   if (g_probe->observer != nullptr) {
     g_probe->observer(g_probe->observer_context, 17);
   }

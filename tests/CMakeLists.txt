@@ -281,6 +281,13 @@ target_link_libraries(supported_launch_policy_test PRIVATE
   GTest::gtest_main
 )
 
+add_executable(helper_environment_test helper_environment_test.cc)
+target_link_libraries(helper_environment_test PRIVATE
+  Mocktail::Runtime
+  GTest::gtest_main
+)
+mocktail_apply_compile_options(helper_environment_test)
+
 add_executable(process_launch_policy_test process_launch_policy_test.cc)
 target_link_libraries(process_launch_policy_test PRIVATE
   Mocktail::Runtime
@@ -521,6 +528,16 @@ target_link_libraries(input_pump_pacer_test PRIVATE
 )
 mocktail_apply_compile_options(input_pump_pacer_test)
 
+add_executable(frame_rate_meter_test
+  frame_rate_meter_test.cc
+)
+target_link_libraries(frame_rate_meter_test PRIVATE
+  mocktail_window
+  GTest::gtest_main
+  Threads::Threads
+)
+mocktail_apply_compile_options(frame_rate_meter_test)
+
 add_executable(vulkan_surface_recovery_gate_test
   vulkan_surface_recovery_gate_test.cc
 )
@@ -548,6 +565,7 @@ endif()
 add_executable(vulkan_text_overlay_compositor_test
   vulkan_text_overlay_compositor_test.cc
   ${PROJECT_SOURCE_DIR}/src/graphics/vulkan_text_overlay_compositor.cc
+  ${PROJECT_SOURCE_DIR}/src/graphics/frame_rate_badge.cc
 )
 target_link_libraries(vulkan_text_overlay_compositor_test PRIVATE
   Mocktail::SdlVulkanWsi
@@ -556,6 +574,16 @@ target_link_libraries(vulkan_text_overlay_compositor_test PRIVATE
   ${CMAKE_DL_LIBS}
 )
 mocktail_apply_compile_options(vulkan_text_overlay_compositor_test)
+
+add_executable(frame_rate_badge_test
+  frame_rate_badge_test.cc
+  ${PROJECT_SOURCE_DIR}/src/graphics/frame_rate_badge.cc
+)
+target_include_directories(frame_rate_badge_test PRIVATE
+  ${PROJECT_SOURCE_DIR}/include
+)
+target_link_libraries(frame_rate_badge_test PRIVATE GTest::gtest_main)
+mocktail_apply_compile_options(frame_rate_badge_test)
 
 add_executable(video_driver_policy_test
   video_driver_policy_test.cc
@@ -972,6 +1000,17 @@ target_link_libraries(android_native_window_test PRIVATE
   GTest::gtest_main
 )
 
+add_executable(android_log_stub_test
+  android_log_stub_test.cc
+)
+target_include_directories(android_log_stub_test PRIVATE
+  ${CMAKE_SOURCE_DIR}/include
+)
+target_link_libraries(android_log_stub_test PRIVATE
+  stub_log
+  GTest::gtest_main
+)
+
 add_executable(headless_graphics_test
   headless_graphics_test.cc
 )
@@ -1014,6 +1053,8 @@ gtest_discover_tests(memory_limit_test)
 gtest_discover_tests(runtime_paths_test)
 gtest_discover_tests(single_instance_lock_test)
 gtest_discover_tests(supported_launch_policy_test)
+gtest_discover_tests(helper_environment_test)
+gtest_discover_tests(frame_rate_meter_test)
 gtest_discover_tests(process_launch_policy_test)
 gtest_discover_tests(platform_cache_migration_test)
 gtest_discover_tests(roblox_desktop_app_policy_test)
@@ -1045,6 +1086,7 @@ gtest_discover_tests(input_pump_pacer_test)
 gtest_discover_tests(vulkan_surface_recovery_gate_test)
 gtest_discover_tests(vulkan_present_progress_gate_test)
 gtest_discover_tests(vulkan_text_overlay_compositor_test)
+gtest_discover_tests(frame_rate_badge_test)
 gtest_discover_tests(video_driver_policy_test)
 gtest_discover_tests(window_surface_lifecycle_test)
 gtest_discover_tests(window_creation_policy_test)
@@ -1084,6 +1126,7 @@ if(MOCKTAIL_ENABLE_UPSTREAM_JNIVM)
 endif()
 gtest_discover_tests(libc_shim_test)
 gtest_discover_tests(discord_rpc_test)
+gtest_discover_tests(android_log_stub_test)
 gtest_discover_tests(asset_manager_test)
 gtest_discover_tests(android_looper_test)
 gtest_discover_tests(android_native_window_test)

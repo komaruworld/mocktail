@@ -2,6 +2,7 @@
 #include "runtime/process_diagnostics.h"
 
 #include <gtest/gtest.h>
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
@@ -112,6 +113,35 @@ TEST(SessionLogTest, CapturesBothStreamsAndUpdatesLatest) {
   EXPECT_NE(contents.find(" gpu=\""), std::string::npos);
   EXPECT_NE(contents.find(" gpu_driver=\""), std::string::npos);
   EXPECT_NE(contents.find("[mocktail] log="), std::string::npos);
+}
+
+TEST(SessionLogTest, GivesTheStreamsRoomForLogBursts) {
+  constexpr int kExpectedBytes = 1 << 20;
+  int probe[2] = {-1, -1};
+  ASSERT_EQ(pipe(probe), 0);
+  const bool can_grow = fcntl(probe[1], F_SETPIPE_SZ, kExpectedBytes) >= 0;
+  close(probe[0]);
+  close(probe[1]);
+  if (!can_grow) {
+    GTEST_SKIP() << "this system does not allow a 1 MiB pipe";
+  }
+
+  TemporaryDirectory temporary;
+  const MapEnvironment environment({
+      {"HOME", (temporary.root() / "home").string()},
+      {"MOCKTAIL_STATE_ROOT", (temporary.root() / "state").string()},
+  });
+  const RuntimePaths paths = RuntimePaths::FromEnvironment(environment);
+  int stdout_bytes = 0;
+  int stderr_bytes = 0;
+  {
+    SessionLog log = SessionLog::Start(environment, paths);
+    ASSERT_TRUE(log) << log.error();
+    stdout_bytes = fcntl(STDOUT_FILENO, F_GETPIPE_SZ);
+    stderr_bytes = fcntl(STDERR_FILENO, F_GETPIPE_SZ);
+  }
+  EXPECT_GE(stdout_bytes, kExpectedBytes);
+  EXPECT_GE(stderr_bytes, kExpectedBytes);
 }
 
 TEST(SessionLogTest, PreservesSessionsStartedInTheSameSecond) {

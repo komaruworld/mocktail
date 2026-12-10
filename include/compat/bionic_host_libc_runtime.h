@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 
 namespace mocktail::compat {
 
@@ -60,6 +61,30 @@ void BionicArc4RandomBuffer(void* buffer, size_t size) noexcept;
 
 BionicMallinfoSnapshot BionicMallinfo() noexcept;
 bool BionicMallinfoHasHostTelemetry() noexcept;
+
+// glibc answers mallinfo by walking every free chunk of every arena with the
+// arena locked: milliseconds on a fragmented heap, where Android's allocator
+// reads counters. Roblox asks for one field per call, three calls in a row, so
+// one walk serves every call made within the interval.
+class BionicMallinfoCache {
+ public:
+  using Sampler = BionicMallinfoSnapshot (*)() noexcept;
+  static constexpr std::uint64_t kDefaultIntervalNs = 1000000000ULL;
+
+  explicit BionicMallinfoCache(Sampler sampler,
+                               std::uint64_t interval_ns = kDefaultIntervalNs)
+      : sampler_(sampler), interval_ns_(interval_ns) {}
+
+  BionicMallinfoSnapshot Get(std::uint64_t now_ns) noexcept;
+
+ private:
+  Sampler sampler_;
+  std::uint64_t interval_ns_;
+  std::mutex mutex_;
+  bool sampled_ = false;
+  std::uint64_t sampled_at_ns_ = 0;
+  BionicMallinfoSnapshot snapshot_{};
+};
 
 void NormalizeBionicSysInfo(struct sysinfo* info) noexcept;
 int BionicSysInfo(struct sysinfo* info) noexcept;

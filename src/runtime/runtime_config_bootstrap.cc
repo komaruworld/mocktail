@@ -4,11 +4,16 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace mocktail {
@@ -17,7 +22,9 @@ namespace {
 
 constexpr std::string_view kDefaultRuntimeConfig =
     R"yaml(# Mocktail configuration.
-# The file is created once with mode 0600. Mocktail never replaces your edits.
+# Created with mode 0600. Until you edit this file, Mocktail rewrites it when
+# its defaults change, so it keeps the current ones. Once you edit it,
+# Mocktail never replaces your edits.
 
 # Integer: configuration schema version. Only version 1 is supported.
 version: 1
@@ -73,10 +80,22 @@ graphics:
   # presentation override, native Wayland auto uses mailbox when supported.
   # Roblox's Basic Settings continue to control the frame-rate cap.
   # present_mode: auto
+  # Boolean (default: true): show the frame rate measured by Mocktail in a
+  # small badge in the top-right corner of the game image (direct-vulkan), and
+  # with the slowest frame of the last half second in the window title, e.g.
+  # "Roblox | 60 FPS | max 17 ms". Also logged every 10 seconds.
+  show_fps: true
+  # Boolean (default: false): draw the MangoHud overlay inside the game image
+  # (direct-vulkan only). MangoHud must be installed: the mangohud package, or
+  # the Flatpak extension org.freedesktop.Platform.VulkanLayer.MangoHud.
+  # Right Shift+F12 toggles it.
+  mangohud: false
 
 performance:
-  # Boolean (default: false): size Roblox scheduler/render queues from every
-  # physical CPU core. A place's Lua/main thread can still remain serial.
+  # Boolean (default: false): with physics_worker_mode auto, size Roblox
+  # scheduler/render queues from every physical CPU core. throughput already
+  # does this, and latency keeps Roblox's own sizes, so both ignore it. A
+  # place's Lua/main thread can still remain serial.
   multithreaded_rendering: false
   # String (default: throughput): `throughput` makes every physical core
   # available to Roblox worker pools; `latency` preserves Roblox-managed pool
@@ -178,6 +197,24 @@ updates:
   launch_after_update: false
 )yaml";
 
+// FNV-1a 64-bit fingerprints of every first-run configuration a Mocktail
+// version has written, oldest first. A file that still matches one was never
+// edited, so it can follow the current defaults. When the template above
+// changes, append its new fingerprint: a test prints it.
+constexpr std::uint64_t kShippedRuntimeConfigFingerprints[] = {
+    0xc0dd804e6b355a87ULL, 0x24e8baa2e84a757bULL, 0x428824a22449bf62ULL,
+    0x45c62e2cc9a3572dULL, 0xe4178c7822f75dcdULL, 0x0a351d08e9775f32ULL,
+    0x6d9dc357ec0288cfULL, 0x98ae6034bed49a53ULL, 0x80d12da4977671b1ULL,
+    0xefd58fab23c2aa33ULL, 0x130075b5e8d79760ULL, 0x147751b93d0f5600ULL,
+    0x7cb97eb3347773d4ULL, 0xd390db1bcd087610ULL, 0xde81618c189d8aceULL,
+    0xf1f1e035fab3ff65ULL, 0xb9b8fed12a7a9196ULL, 0x22541174762a521fULL,
+    0xf563b5eff0580dc9ULL, 0x849404d47f0e9ec8ULL, 0xe184c81b342c47f0ULL,
+    0x73337385197c5ed0ULL, 0x545ae9cea0d80c35ULL,
+};
+
+// Every first-run configuration is far smaller than this.
+constexpr off_t kMaximumShippedConfigBytes = 64 * 1024;
+
 std::string ErrorMessage(std::string_view action, int error_number) {
   return std::string(action) + ": " + std::strerror(error_number);
 }
@@ -221,9 +258,128 @@ bool InspectExistingConfig(const std::filesystem::path& config_file,
   return true;
 }
 
+// Reads a regular file small enough to be a first-run configuration, without
+// following symlinks. False when it cannot be read whole.
+bool ReadSmallRegularFile(const std::filesystem::path& path,
+                          std::string* contents) {
+  const int file = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (file < 0) {
+    return false;
+  }
+  struct stat metadata = {};
+  bool complete = fstat(file, &metadata) == 0 && S_ISREG(metadata.st_mode) &&
+                  metadata.st_size <= kMaximumShippedConfigBytes;
+  if (complete) {
+    contents->assign(static_cast<std::size_t>(metadata.st_size), '\0');
+    std::size_t offset = 0;
+    while (complete && offset < contents->size()) {
+      const ssize_t count =
+          read(file, contents->data() + offset, contents->size() - offset);
+      if (count < 0 && errno == EINTR) {
+        continue;
+      }
+      complete = count > 0;
+      offset += complete ? static_cast<std::size_t>(count) : 0;
+    }
+  }
+  if (complete) {
+    // A file that grew after fstat is not the one that was measured.
+    char extra = 0;
+    ssize_t count = 0;
+    do {
+      count = read(file, &extra, 1);
+    } while (count < 0 && errno == EINTR);
+    complete = count == 0;
+  }
+  (void)close(file);
+  return complete;
+}
+
+std::filesystem::path ConfigDirectory(const std::filesystem::path& file) {
+  const std::filesystem::path parent = file.parent_path();
+  return parent.empty() ? std::filesystem::path(".") : parent;
+}
+
+// Writes the current configuration to a private temporary file next to
+// config_file and returns its path, or an empty path with error set.
+std::string WriteTemporaryConfig(const std::filesystem::path& config_file,
+                                 std::string* error) {
+  const std::string temporary_pattern =
+      (ConfigDirectory(config_file) /
+       ("." + config_file.filename().string() + ".tmp.XXXXXX"))
+          .string();
+  std::vector<char> temporary_path(temporary_pattern.begin(),
+                                   temporary_pattern.end());
+  temporary_path.push_back('\0');
+  const int temporary_file = mkstemp(temporary_path.data());
+  if (temporary_file < 0) {
+    *error = ErrorMessage("cannot create temporary configuration", errno);
+    return {};
+  }
+  const std::string path(temporary_path.data());
+  const auto fail = [&path, error](std::string message) {
+    (void)unlink(path.c_str());
+    *error = std::move(message);
+    return std::string();
+  };
+  if (fcntl(temporary_file, F_SETFD, FD_CLOEXEC) != 0 ||
+      fchmod(temporary_file, S_IRUSR | S_IWUSR) != 0) {
+    const int operation_error = errno;
+    (void)close(temporary_file);
+    return fail(
+        ErrorMessage("cannot secure temporary configuration", operation_error));
+  }
+  std::string write_error;
+  if (!WriteAll(temporary_file, kDefaultRuntimeConfig, &write_error)) {
+    (void)close(temporary_file);
+    return fail(write_error);
+  }
+  if (fsync(temporary_file) != 0) {
+    const int operation_error = errno;
+    (void)close(temporary_file);
+    return fail(ErrorMessage("cannot synchronize first-run configuration",
+                             operation_error));
+  }
+  if (close(temporary_file) != 0) {
+    return fail(ErrorMessage("cannot close first-run configuration", errno));
+  }
+  return path;
+}
+
+// Replaces a configuration nobody edited with the current one.
+bool RefreshUneditedConfig(const std::filesystem::path& config_file,
+                           std::string* warning) {
+  const std::string temporary_path = WriteTemporaryConfig(config_file, warning);
+  if (temporary_path.empty()) {
+    return false;
+  }
+  if (rename(temporary_path.c_str(), config_file.c_str()) != 0) {
+    *warning = ErrorMessage("cannot replace the unedited configuration", errno);
+    (void)unlink(temporary_path.c_str());
+    return false;
+  }
+  return true;
+}
+
 }  // namespace
 
 std::string_view DefaultRuntimeConfigYaml() { return kDefaultRuntimeConfig; }
+
+std::uint64_t RuntimeConfigFingerprint(std::string_view contents) {
+  std::uint64_t hash = 0xcbf29ce484222325ULL;
+  for (const char byte : contents) {
+    hash ^= static_cast<unsigned char>(byte);
+    hash *= 0x100000001b3ULL;
+  }
+  return hash;
+}
+
+bool IsShippedRuntimeConfig(std::string_view contents) {
+  const std::uint64_t fingerprint = RuntimeConfigFingerprint(contents);
+  return std::find(std::begin(kShippedRuntimeConfigFingerprints),
+                   std::end(kShippedRuntimeConfigFingerprints),
+                   fingerprint) != std::end(kShippedRuntimeConfigFingerprints);
+}
 
 RuntimeConfigBootstrapResult EnsureRuntimeConfigFile(
     const std::filesystem::path& config_file) {
@@ -238,13 +394,17 @@ RuntimeConfigBootstrapResult EnsureRuntimeConfigFile(
     return result;
   }
   if (exists) {
+    std::string contents;
+    if (ReadSmallRegularFile(config_file, &contents) &&
+        contents != kDefaultRuntimeConfig && IsShippedRuntimeConfig(contents)) {
+      if (RefreshUneditedConfig(config_file, &result.warning)) {
+        result.status = RuntimeConfigBootstrapStatus::kRefreshed;
+      }
+    }
     return result;
   }
 
-  std::filesystem::path parent = config_file.parent_path();
-  if (parent.empty()) {
-    parent = ".";
-  }
+  const std::filesystem::path parent = ConfigDirectory(config_file);
   std::error_code filesystem_error;
   const bool parent_created =
       std::filesystem::create_directories(parent, filesystem_error);
@@ -272,54 +432,14 @@ RuntimeConfigBootstrapResult EnsureRuntimeConfigFile(
     }
   }
 
-  std::string temporary_pattern =
-      (parent / ("." + config_file.filename().string() + ".tmp.XXXXXX"))
-          .string();
-  std::vector<char> temporary_path(temporary_pattern.begin(),
-                                   temporary_pattern.end());
-  temporary_path.push_back('\0');
-  const int temporary_file = mkstemp(temporary_path.data());
-  if (temporary_file < 0) {
-    result.error = ErrorMessage("cannot create temporary configuration", errno);
+  const std::string temporary_path =
+      WriteTemporaryConfig(config_file, &result.error);
+  if (temporary_path.empty()) {
     return result;
   }
-
-  const auto discard_temporary = [&temporary_path]() {
-    (void)unlink(temporary_path.data());
-  };
-  if (fcntl(temporary_file, F_SETFD, FD_CLOEXEC) != 0 ||
-      fchmod(temporary_file, S_IRUSR | S_IWUSR) != 0) {
-    const int operation_error = errno;
-    (void)close(temporary_file);
-    discard_temporary();
-    result.error =
-        ErrorMessage("cannot secure temporary configuration", operation_error);
-    return result;
-  }
-  if (!WriteAll(temporary_file, kDefaultRuntimeConfig, &result.error)) {
-    (void)close(temporary_file);
-    discard_temporary();
-    return result;
-  }
-  if (fsync(temporary_file) != 0) {
-    const int operation_error = errno;
-    (void)close(temporary_file);
-    discard_temporary();
-    result.error = ErrorMessage("cannot synchronize first-run configuration",
-                                operation_error);
-    return result;
-  }
-  if (close(temporary_file) != 0) {
-    const int operation_error = errno;
-    discard_temporary();
-    result.error =
-        ErrorMessage("cannot close first-run configuration", operation_error);
-    return result;
-  }
-
-  if (link(temporary_path.data(), config_file.c_str()) != 0) {
+  if (link(temporary_path.c_str(), config_file.c_str()) != 0) {
     const int publish_error = errno;
-    discard_temporary();
+    (void)unlink(temporary_path.c_str());
     if (publish_error == EEXIST) {
       bool raced_entry_exists = false;
       if (!InspectExistingConfig(config_file, &raced_entry_exists,
@@ -336,7 +456,7 @@ RuntimeConfigBootstrapResult EnsureRuntimeConfigFile(
     return result;
   }
   result.status = RuntimeConfigBootstrapStatus::kCreated;
-  if (unlink(temporary_path.data()) != 0) {
+  if (unlink(temporary_path.c_str()) != 0) {
     result.error = ErrorMessage(
         "configuration was created but its temporary link cannot be removed",
         errno);

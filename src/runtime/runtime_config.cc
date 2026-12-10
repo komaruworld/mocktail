@@ -308,6 +308,9 @@ RuntimeConfig RuntimeConfig::FromEnvironment(const Environment& environment) {
       environment.GetOr("MOCKTAIL_FRAME_RATE_LIMIT", "-1"));
   config.vsync_mode_ = environment.GetOr("MOCKTAIL_VSYNC", "auto");
   config.present_mode_ = environment.GetOr("MOCKTAIL_PRESENT_MODE", "auto");
+  // On unless explicitly turned off.
+  config.show_fps_ = environment.GetOr("MOCKTAIL_SHOW_FPS", "1") != "0";
+  config.mangohud_ = LegacyEnabled(environment, "MOCKTAIL_MANGOHUD");
   config.performance_ = ParsePerformancePolicy(
       environment.GetOr("MOCKTAIL_MULTITHREADED_RENDERING", "0"),
       environment.GetOr("MOCKTAIL_MEMORY_LIMIT_MB", "0"),

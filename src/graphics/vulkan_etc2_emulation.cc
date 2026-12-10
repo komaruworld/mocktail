@@ -224,12 +224,20 @@ bool IsColorFormat(EtcFormat format) {
          format == EtcFormat::kEtc2Rgba8;
 }
 
+// A persistently mapped host-visible upload buffer.
 struct Staging {
   VkDevice device = VK_NULL_HANDLE;
   VkBuffer buffer = VK_NULL_HANDLE;
   VkDeviceMemory memory = VK_NULL_HANDLE;
+  VkDeviceSize size = 0;
+  std::uint8_t* mapped = nullptr;
   bool host_cached = false;
 };
+
+// Released staging buffers are kept for reuse up to this many bytes, so a
+// texture streaming burst does not pay a driver allocation, a fresh mapping
+// and first-touch page faults for every upload.
+constexpr VkDeviceSize kMaxPooledStagingBytes = 64ULL * 1024 * 1024;
 
 struct PendingUpload {
   VkDevice device = VK_NULL_HANDLE;
@@ -274,8 +282,8 @@ void LogFailure(const char* message) {
   }
 }
 
-bool CreateStaging(const HostDevice& dev, VkDeviceSize size, Staging* staging,
-                   std::uint8_t** mapped) {
+bool CreateStaging(const HostDevice& dev, VkDeviceSize size,
+                   Staging* staging) {
   if (dev.create_buffer == nullptr || dev.allocate_memory == nullptr ||
       dev.get_buffer_memory_requirements == nullptr ||
       dev.bind_buffer_memory == nullptr || dev.map_memory == nullptr ||
@@ -331,10 +339,13 @@ bool CreateStaging(const HostDevice& dev, VkDeviceSize size, Staging* staging,
     dev.free_memory(dev.device, memory, nullptr);
     return false;
   }
-  *staging = {dev.device, buffer, memory,
+  *staging = {dev.device,
+              buffer,
+              memory,
+              size,
+              static_cast<std::uint8_t*>(data),
               (dev.memory.memoryTypes[type].propertyFlags &
                VK_MEMORY_PROPERTY_HOST_CACHED_BIT) != 0};
-  *mapped = static_cast<std::uint8_t*>(data);
   return true;
 }
 
@@ -511,6 +522,9 @@ struct VulkanEtc2Emulation::State {
   std::unordered_map<VkDeviceMemory, Mapping> mappings;
   std::unordered_map<VkCommandBuffer, CommandRecord> commands;
   std::atomic<bool> has_commands{false};
+  std::mutex staging_mutex;
+  std::vector<Staging> staging_pool;
+  VkDeviceSize staging_pool_bytes = 0;
   TextureOverrides overrides = TextureOverrides::FromEnvironment();
   const std::uint32_t upscale =
       SmallTextureUpscale(std::getenv("MOCKTAIL_SMALL_TEXTURE_UPSCALE"));
@@ -627,6 +641,55 @@ struct VulkanEtc2Emulation::State {
     }
     *record = found->second;
     return true;
+  }
+
+  // Reuses the smallest pooled buffer that fits without wasting more than
+  // its requested size, or creates a new one.
+  bool AcquireStaging(const HostDevice& dev, VkDeviceSize size,
+                      Staging* staging) {
+    {
+      std::lock_guard<std::mutex> lock(staging_mutex);
+      std::size_t best = staging_pool.size();
+      for (std::size_t index = 0; index < staging_pool.size(); ++index) {
+        const Staging& candidate = staging_pool[index];
+        if (candidate.device == dev.device && candidate.size >= size &&
+            candidate.size - size <= size &&
+            (best == staging_pool.size() ||
+             candidate.size < staging_pool[best].size)) {
+          best = index;
+        }
+      }
+      if (best != staging_pool.size()) {
+        *staging = staging_pool[best];
+        staging_pool[best] = staging_pool.back();
+        staging_pool.pop_back();
+        staging_pool_bytes -= staging->size;
+        return true;
+      }
+    }
+    return CreateStaging(dev, size, staging);
+  }
+
+  // Callers guarantee the GPU no longer reads these buffers: they come from
+  // command buffers that are being reset, re-begun or freed.
+  void RecycleStaging(const std::vector<Staging>& released) {
+    std::vector<Staging> doomed;
+    {
+      std::lock_guard<std::mutex> lock(staging_mutex);
+      for (const Staging& staging : released) {
+        if (staging_pool_bytes + staging.size <= kMaxPooledStagingBytes) {
+          staging_pool.push_back(staging);
+          staging_pool_bytes += staging.size;
+        } else {
+          doomed.push_back(staging);
+        }
+      }
+    }
+    for (const Staging& staging : doomed) {
+      if (const HostDevice* dev = Find(staging.device); dev != nullptr) {
+        DestroyStaging(*dev, staging);
+      }
+    }
   }
 
   void Record(VkCommandBuffer command_buffer,
@@ -747,6 +810,19 @@ void VulkanEtc2Emulation::DestroyDevice(VkDevice device) {
     }
     state_->has_commands.store(!state_->commands.empty(),
                                std::memory_order_release);
+  }
+  {
+    std::lock_guard<std::mutex> lock(state_->staging_mutex);
+    auto& pool = state_->staging_pool;
+    for (auto it = pool.begin(); it != pool.end();) {
+      if (it->device == device) {
+        state_->staging_pool_bytes -= it->size;
+        doomed.push_back(*it);
+        it = pool.erase(it);
+      } else {
+        ++it;
+      }
+    }
   }
   {
     std::lock_guard<std::mutex> lock(state_->mutex);
@@ -993,18 +1069,17 @@ void VulkanEtc2Emulation::CmdCopyBufferToImage(
   std::vector<PendingUpload> uploads;
   VkDeviceSize total = 0;
   Staging staging;
-  std::uint8_t* mapped = nullptr;
   if (!PlanRegions(record, device, source, destination, region_count, regions,
                    &rewritten, &uploads, &total)) {
     LogFailure("skipped an upload with an unsupported region");
     return;
   }
-  if (!CreateStaging(*dev, total, &staging, &mapped)) {
+  if (!state_->AcquireStaging(*dev, total, &staging)) {
     LogFailure("could not allocate a host-visible staging buffer");
     return;
   }
   for (PendingUpload& upload : uploads) {
-    upload.target = mapped + upload.target_offset;
+    upload.target = staging.mapped + upload.target_offset;
     upload.target_cached = staging.host_cached;
   }
   state_->Record(command_buffer, std::move(uploads), staging);
@@ -1029,19 +1104,18 @@ void VulkanEtc2Emulation::CmdCopyBufferToImage2(
   std::vector<PendingUpload> uploads;
   VkDeviceSize total = 0;
   Staging staging;
-  std::uint8_t* mapped = nullptr;
   if (!PlanRegions(record, device, info->srcBuffer, info->dstImage,
                    info->regionCount, info->pRegions, &rewritten, &uploads,
                    &total)) {
     LogFailure("skipped an upload with an unsupported region");
     return;
   }
-  if (!CreateStaging(*dev, total, &staging, &mapped)) {
+  if (!state_->AcquireStaging(*dev, total, &staging)) {
     LogFailure("could not allocate a host-visible staging buffer");
     return;
   }
   for (PendingUpload& upload : uploads) {
-    upload.target = mapped + upload.target_offset;
+    upload.target = staging.mapped + upload.target_offset;
     upload.target_cached = staging.host_cached;
   }
   state_->Record(command_buffer, std::move(uploads), staging);
@@ -1379,11 +1453,7 @@ void VulkanEtc2Emulation::ReleaseCommandBuffer(VkCommandBuffer command_buffer) {
     state_->has_commands.store(!state_->commands.empty(),
                                std::memory_order_release);
   }
-  for (const Staging& staging : doomed) {
-    if (const HostDevice* dev = state_->Find(staging.device); dev != nullptr) {
-      DestroyStaging(*dev, staging);
-    }
-  }
+  state_->RecycleStaging(doomed);
 }
 
 }  // namespace mocktail::graphics

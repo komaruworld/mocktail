@@ -294,6 +294,59 @@ TEST(GraphicsLaunchPolicyTest, RespectsExplicitDriverAndTextureOverrides) {
   }
 }
 
+TEST(GraphicsLaunchPolicyTest, RequestsMesaEtc2ForRadvOrAmdOnlyHosts) {
+  EXPECT_TRUE(OnlyRadvManifests("/usr/share/vulkan/icd.d/radeon_icd.x86_64.json"));
+  EXPECT_TRUE(OnlyRadvManifests("/a/radeon_icd.json:/b/radeon_icd.i686.json"));
+  EXPECT_FALSE(OnlyRadvManifests("/a/radeon_icd.json:/b/intel_icd.json"));
+  EXPECT_FALSE(OnlyRadvManifests(""));
+
+  // A pinned driver list decides on its own.
+  EXPECT_TRUE(ShouldRequestMesaEtc2("/a/radeon_icd.json", false, true, true));
+  EXPECT_FALSE(ShouldRequestMesaEtc2("/a/nvidia_icd.json", true, false, false));
+  // Unpinned: the loader can only pick RADV on an AMD-only host.
+  EXPECT_TRUE(ShouldRequestMesaEtc2(nullptr, true, false, false));
+  EXPECT_TRUE(ShouldRequestMesaEtc2("", true, false, false));
+  EXPECT_FALSE(ShouldRequestMesaEtc2(nullptr, true, true, false));
+  EXPECT_FALSE(ShouldRequestMesaEtc2(nullptr, true, false, true));
+  EXPECT_FALSE(ShouldRequestMesaEtc2(nullptr, false, false, false));
+}
+
+int RunMangoHudProbe(const char* requested, const char* backend,
+                     const char* mangohud, const char* expected) {
+  unsetenv("MANGOHUD");
+  if (mangohud != nullptr) setenv("MANGOHUD", mangohud, 1);
+  setenv("MOCKTAIL_MANGOHUD", requested, 1);
+  setenv("MOCKTAIL_GRAPHICS_BACKEND", backend, 1);
+  const ProcessEnvironment environment;
+  if (!ApplyGraphicsLaunchPolicy(RuntimeConfig::FromEnvironment(environment))) {
+    return 50;
+  }
+  const char* actual = getenv("MANGOHUD");
+  if (expected == nullptr) return actual == nullptr ? 0 : 51;
+  return actual != nullptr && std::string(actual) == expected ? 0 : 52;
+}
+
+void ExpectMangoHud(const char* requested, const char* backend,
+                    const char* mangohud, const char* expected) {
+  const pid_t child = fork();
+  ASSERT_GE(child, 0);
+  if (child == 0) {
+    std::_Exit(RunMangoHudProbe(requested, backend, mangohud, expected));
+  }
+  int status = 0;
+  ASSERT_EQ(waitpid(child, &status, 0), child);
+  ASSERT_TRUE(WIFEXITED(status));
+  EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+TEST(GraphicsLaunchPolicyTest, MangoHudOptionEnablesLayerOnlyForDirectVulkan) {
+  ExpectMangoHud("1", "direct-vulkan", nullptr, "1");
+  ExpectMangoHud("0", "direct-vulkan", nullptr, nullptr);
+  ExpectMangoHud("1", "opengl", nullptr, nullptr);
+  // An explicit user choice wins.
+  ExpectMangoHud("1", "direct-vulkan", "0", "0");
+}
+
 TEST(GraphicsLaunchPolicyTest, LeavesOtherDriversAndBackendsAlone) {
   ExpectEtc2Policy("/test/nvidia_icd.json", nullptr, nullptr, nullptr);
   ExpectEtc2Policy("/test/intel_icd.json", nullptr, nullptr, nullptr);

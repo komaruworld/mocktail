@@ -19,12 +19,14 @@
 #include <vector>
 
 #include "mocktail/graphics/angle_probe.h"
+#include "mocktail/graphics/frame_rate_badge.h"
 #include "mocktail/graphics/gles_text_overlay_compositor.h"
 #include "mocktail/graphics/present_mode_policy.h"
 #include "mocktail/platform/display_refresh_capabilities.h"
 #include "mocktail/platform/sdl_application_metadata.h"
 #include "mocktail/platform/sdl_event_converter.h"
 #include "mocktail/platform/sdl_window_icon.h"
+#include "window/frame_rate_meter.h"
 #include "window/input_pump_pacer.h"
 #include "window/main_thread_command_gate.h"
 #include "window/roblox_fullscreen_menu_request_gate.h"
@@ -155,6 +157,13 @@ static WindowState g_state;
 static std::atomic<int> g_real_swap_count{0};
 static std::atomic<uint64_t> g_first_present_ticks_ns{0};
 static InputPumpPacer g_input_pump_pacer;
+// graphics.show_fps: frame rate measured by Mocktail, shown in the title.
+static std::atomic<bool> g_show_fps{false};
+static FrameRateMeter g_frame_rate_meter;
+// Drawn into the game image by the Vulkan compositor (frame_rate_badge.h).
+static FrameRateOverlayText g_frame_rate_overlay_text;
+static std::string g_base_window_title;
+static unsigned g_frame_rate_samples = 0;
 static PresentLifecycleGate g_present_lifecycle;
 static VulkanPresentProgressGate g_vulkan_present_progress_gate;
 static thread_local uint64_t g_vulkan_host_present_sequence = 0;
@@ -1127,6 +1136,12 @@ bool Init(int width, int height, const char* title) {
   g_fullscreen_request_gate.Reset();
   g_fullscreen_menu_request_gate.Reset();
   g_real_swap_count.store(0, std::memory_order_relaxed);
+  g_base_window_title = title ? title : "Mocktail — Roblox";
+  g_show_fps.store(!StringEquals(GetEnvNonEmpty("MOCKTAIL_SHOW_FPS"), "0"),
+                   std::memory_order_relaxed);
+  g_frame_rate_meter.Reset();
+  g_frame_rate_overlay_text.Clear();
+  g_frame_rate_samples = 0;
 
   if (!ConfigureGraphicsBackendBeforeSDL()) {
     return false;
@@ -1605,6 +1620,24 @@ WindowViewportSnapshot GetWindowViewportSnapshot() {
   return snapshot;
 }
 
+WindowPlacementSnapshot GetWindowPlacementSnapshot() {
+  WindowPlacementSnapshot snapshot;
+  if (g_state.sdl_window == nullptr) {
+    return snapshot;
+  }
+  SDL_Rect bounds{};
+  const SDL_DisplayID display = SDL_GetDisplayForWindow(g_state.sdl_window);
+  if (display == 0 || !SDL_GetDisplayBounds(display, &bounds)) {
+    return snapshot;
+  }
+  snapshot.valid = true;
+  snapshot.fullscreen =
+      (SDL_GetWindowFlags(g_state.sdl_window) & SDL_WINDOW_FULLSCREEN) != 0;
+  snapshot.display_x = bounds.x;
+  snapshot.display_y = bounds.y;
+  return snapshot;
+}
+
 platform::DisplayRefreshCapabilities GetDisplayRefreshCapabilities() {
   platform::DisplayRefreshCapabilities caps = g_state.display_refresh;
   if (!UnthrottledPresentationRequested() || !caps.valid()) {
@@ -1789,6 +1822,9 @@ bool SwapBuffers() {
   const int swap_count =
       g_real_swap_count.fetch_add(1, std::memory_order_relaxed) + 1;
   const uint64_t now_ticks_ns = SDL_GetTicksNS();
+  if (g_show_fps.load(std::memory_order_relaxed)) {
+    g_frame_rate_meter.OnPresent(now_ticks_ns);
+  }
   WindowResizeReadinessState resize_state_before =
       WindowResizeReadinessState::kDisabled;
   if (g_resize_readiness_gate != nullptr) {
@@ -1839,6 +1875,9 @@ void NoteVulkanPresent() {
   const int present_count =
       g_real_swap_count.fetch_add(1, std::memory_order_relaxed) + 1;
   const uint64_t now_ticks_ns = SDL_GetTicksNS();
+  if (g_show_fps.load(std::memory_order_relaxed)) {
+    g_frame_rate_meter.OnPresent(now_ticks_ns);
+  }
   g_vulkan_present_progress_gate.NotifyFramePresented(
       now_ticks_ns, static_cast<uint64_t>(present_count),
       SDL_GetCurrentThreadID());
@@ -2259,6 +2298,25 @@ void MaybeReportVulkanPresentStall() {
                                       1000000ULL));
 }
 
+// Main thread: refreshes the title twice a second and logs every 10 s.
+void MaybeUpdateFrameRateTitle() {
+  if (!g_show_fps.load(std::memory_order_relaxed) ||
+      g_state.sdl_window == nullptr) {
+    return;
+  }
+  FrameRateSample sample;
+  if (!g_frame_rate_meter.Sample(SDL_GetTicksNS(), &sample)) {
+    return;
+  }
+  const std::string title = FormatFrameRateTitle(g_base_window_title, sample);
+  (void)SDL_SetWindowTitle(g_state.sdl_window, title.c_str());
+  g_frame_rate_overlay_text.Publish(FormatFrameRateOverlay(sample));
+  if (++g_frame_rate_samples % 20 == 0) {
+    fprintf(stderr, "  [perf] fps=%.1f slowest_frame_ms=%.1f\n",
+            sample.frames_per_second, sample.slowest_frame_ms);
+  }
+}
+
 bool PumpEvents() {
   MaybeSynchronizeRestoredFullscreenState();
   MaybeApplyRobloxFullscreenMenuRequest();
@@ -2475,6 +2533,7 @@ bool PumpEvents() {
             SDL_GetError());
   }
   MaybePersistWindowState();
+  MaybeUpdateFrameRateTitle();
   MaybeRecoverVulkanSurface();
   MaybeReportVulkanPresentStall();
   static const char* auto_exit_value =
@@ -2514,7 +2573,11 @@ uint64_t PaceInputPump() {
   const uint64_t delay_ns =
       g_input_pump_pacer.DelayBeforeNextPump(SDL_GetTicksNS());
   if (delay_ns != 0) {
-    SDL_DelayPrecise(delay_ns);
+    // One plain sleep. SDL_DelayPrecise slices the wait into 1 ms sleeps and
+    // then spins, which wakes this thread four or five times per pump for a
+    // precision input polling does not need: the pacer keeps absolute
+    // deadlines, so a late wake-up does not accumulate.
+    SDL_DelayNS(delay_ns);
   }
   return delay_ns;
 }
@@ -2557,6 +2620,7 @@ void Shutdown() {
   // context is on another thread, destroying that context releases its GL
   // resources below.
   g_gles_text_overlay.reset();
+  g_frame_rate_overlay_text.Clear();
   if (!g_state.direct_vulkan && g_state.egl_context != nullptr) {
     SDL_GL_MakeCurrent(g_state.sdl_window, nullptr);
   }
@@ -2613,3 +2677,18 @@ void ClearFullscreenStateSyncCallback() { g_fullscreen_state_sync.Clear(); }
 
 }  // namespace window
 }  // namespace mocktail
+
+extern "C" std::uint64_t mocktail_frame_rate_overlay_revision() {
+  if (!mocktail::window::g_show_fps.load(std::memory_order_relaxed)) {
+    return 0;
+  }
+  return mocktail::window::g_frame_rate_overlay_text.revision();
+}
+
+extern "C" std::uint64_t mocktail_frame_rate_overlay_copy(
+    char* text, std::size_t capacity) {
+  if (!mocktail::window::g_show_fps.load(std::memory_order_relaxed)) {
+    return 0;
+  }
+  return mocktail::window::g_frame_rate_overlay_text.Copy(text, capacity);
+}

@@ -1,7 +1,9 @@
 #include "jni_references.h"
 
 #include <atomic>
+#include <cstdio>
 #include <cstdlib>
+#include <iterator>
 
 namespace jnivm {
 // Encoded handles are also read by the guest ABI boundary.
@@ -103,6 +105,26 @@ void RetainJniReference(jobject obj) {
   }
 }
 
+// Guest references that are never released only show up hours later, as a
+// full table and objects that can no longer be created. Each level is written
+// once to the session log so that such a session leaves a trace on the way.
+void ReportSegmentUsageLocked(uint32_t live_handles) {
+  static constexpr uint32_t kReportedPercent[] = {50, 75, 90, 100};
+  static std::size_t next_report = 0;
+  if (next_report >= std::size(kReportedPercent) ||
+      live_handles <
+          kJniSegmentCapacity / 100 * kReportedPercent[next_report]) {
+    return;
+  }
+  std::fprintf(stderr,
+               "  [JNI] reference table %u%% full (%u handles in use)%s\n",
+               kReportedPercent[next_report], live_handles,
+               kReportedPercent[next_report] == 100
+                   ? "; new Java objects can no longer be created"
+                   : "");
+  ++next_report;
+}
+
 int AllocateSegmentSlot(void* value, std::shared_ptr<void> owner = nullptr,
                         SegmentType type = SegmentType::kObject) {
   std::lock_guard<std::recursive_mutex> lock(g_jni_state_mutex);
@@ -113,7 +135,10 @@ int AllocateSegmentSlot(void* value, std::shared_ptr<void> owner = nullptr,
   } else if (g_jni_ref_index > 0 &&
              static_cast<uint32_t>(g_jni_ref_index) < kJniSegmentCapacity) {
     index = g_jni_ref_index++;
+    // The free list is empty here, so every slot handed out so far is live.
+    ReportSegmentUsageLocked(static_cast<uint32_t>(index));
   } else {
+    ReportSegmentUsageLocked(kJniSegmentCapacity);
     return 0;
   }
   my_segment[index] = value;

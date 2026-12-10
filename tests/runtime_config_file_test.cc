@@ -6,6 +6,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -105,6 +106,8 @@ TEST(RuntimeConfigBootstrapTest, CreatesCompletePrivateFirstRunFile) {
   EXPECT_EQ(loaded.config.frame_rate().mode, FrameRateLimitMode::kUnmanaged);
   EXPECT_EQ(loaded.config.vsync_mode(), "auto");
   EXPECT_EQ(loaded.config.present_mode(), "auto");
+  EXPECT_TRUE(loaded.config.show_fps());
+  EXPECT_FALSE(loaded.config.mangohud());
   EXPECT_FALSE(loaded.config.performance().multithreaded_rendering);
   EXPECT_EQ(loaded.config.performance().memory_limit_mb, 0U);
   EXPECT_EQ(loaded.config.performance().game_mode, GameModePolicy::kAuto);
@@ -142,8 +145,12 @@ TEST(RuntimeConfigBootstrapTest,
            "# frame_rate_limit: -1",
            "# Optional presentation synchronization override: auto, on, or "
            "off.\n  # vsync: off",
-           "# physical CPU core. A place's Lua/main thread can still remain "
-           "serial.\n  multithreaded_rendering: false",
+           "# does this, and latency keeps Roblox's own sizes, so both ignore "
+           "it. A\n  # place's Lua/main thread can still remain serial.\n  "
+           "multithreaded_rendering: false",
+           "# \"Roblox | 60 FPS | max 17 ms\". Also logged every 10 seconds.\n  "
+           "show_fps: true",
+           "# Right Shift+F12 toggles it.\n  mangohud: false",
            "# sizes and coalesces midphase work. Supported: auto, latency, "
            "throughput.\n  physics_worker_mode: throughput",
            "# Integer MiB (default: 0): hard RAM cap for the Mocktail process "
@@ -198,6 +205,87 @@ TEST(RuntimeConfigBootstrapTest,
         << documented_setting;
   }
   EXPECT_EQ(defaults.find("testing_latest_only"), std::string::npos);
+  EXPECT_TRUE(IsShippedRuntimeConfig(defaults))
+      << "append 0x" << std::hex << RuntimeConfigFingerprint(defaults)
+      << "ULL to kShippedRuntimeConfigFingerprints";
+}
+
+std::filesystem::path EarlierRuntimeConfigFixture() {
+  return std::filesystem::path(MOCKTAIL_TEST_SOURCE_DIR) /
+         "tests/fixtures/earlier_runtime_config.yaml";
+}
+
+TEST(RuntimeConfigBootstrapTest, RefreshesAnUneditedEarlierConfiguration) {
+  const std::string earlier = ReadFile(EarlierRuntimeConfigFixture());
+  ASSERT_TRUE(IsShippedRuntimeConfig(earlier));
+  ASSERT_NE(earlier, DefaultRuntimeConfigYaml());
+  TemporaryDirectory temporary;
+  const std::filesystem::path file = temporary.Write(earlier);
+  ASSERT_EQ(chmod(file.c_str(), 0644), 0);
+
+  const RuntimeConfigBootstrapResult bootstrapped =
+      EnsureRuntimeConfigFile(file);
+
+  ASSERT_TRUE(bootstrapped) << bootstrapped.error;
+  EXPECT_TRUE(bootstrapped.refreshed());
+  EXPECT_TRUE(bootstrapped.warning.empty()) << bootstrapped.warning;
+  EXPECT_EQ(ReadFile(file), DefaultRuntimeConfigYaml());
+  struct stat metadata = {};
+  ASSERT_EQ(lstat(file.c_str(), &metadata), 0);
+  EXPECT_EQ(metadata.st_mode & 0777, 0600);
+  std::size_t entries = 0;
+  for (const auto& entry :
+       std::filesystem::directory_iterator(temporary.path())) {
+    (void)entry;
+    ++entries;
+  }
+  EXPECT_EQ(entries, 1u) << "temporary file left behind";
+
+  const RuntimeConfigBootstrapResult again = EnsureRuntimeConfigFile(file);
+  ASSERT_TRUE(again) << again.error;
+  EXPECT_EQ(again.status, RuntimeConfigBootstrapStatus::kPreservedExisting);
+}
+
+TEST(RuntimeConfigBootstrapTest, PreservesAnEditedEarlierConfiguration) {
+  std::string edited = ReadFile(EarlierRuntimeConfigFixture());
+  const std::size_t setting = edited.find("show_fps: false");
+  ASSERT_NE(setting, std::string::npos);
+  edited.replace(setting, 15, "show_fps: true");
+  ASSERT_FALSE(IsShippedRuntimeConfig(edited));
+  TemporaryDirectory temporary;
+  const std::filesystem::path file = temporary.Write(edited);
+
+  const RuntimeConfigBootstrapResult bootstrapped =
+      EnsureRuntimeConfigFile(file);
+
+  ASSERT_TRUE(bootstrapped) << bootstrapped.error;
+  EXPECT_EQ(bootstrapped.status,
+            RuntimeConfigBootstrapStatus::kPreservedExisting);
+  EXPECT_EQ(ReadFile(file), edited);
+}
+
+TEST(RuntimeConfigBootstrapTest, KeepsAnUneditedConfigurationItCannotReplace) {
+  TemporaryDirectory temporary;
+  const std::filesystem::path directory = temporary.path() / "locked";
+  ASSERT_TRUE(std::filesystem::create_directory(directory));
+  const std::filesystem::path file = directory / "config.yaml";
+  std::ofstream(file, std::ios::binary)
+      << ReadFile(EarlierRuntimeConfigFixture());
+  ASSERT_EQ(chmod(directory.c_str(), 0500), 0);
+  if (access(directory.c_str(), W_OK) == 0) {
+    (void)chmod(directory.c_str(), 0700);
+    GTEST_SKIP() << "permissions are not enforced for this user";
+  }
+
+  const RuntimeConfigBootstrapResult bootstrapped =
+      EnsureRuntimeConfigFile(file);
+  ASSERT_EQ(chmod(directory.c_str(), 0700), 0);
+
+  ASSERT_TRUE(bootstrapped) << bootstrapped.error;
+  EXPECT_EQ(bootstrapped.status,
+            RuntimeConfigBootstrapStatus::kPreservedExisting);
+  EXPECT_FALSE(bootstrapped.warning.empty());
+  EXPECT_EQ(ReadFile(file), ReadFile(EarlierRuntimeConfigFixture()));
 }
 
 TEST(RuntimeConfigBootstrapTest, PreservesExistingRegularFile) {
@@ -265,6 +353,7 @@ TEST(RuntimeConfigFileTest, UsesDefaultsWhenFileDoesNotExist) {
   EXPECT_EQ(loaded.config.graphics_backend(), GraphicsBackend::kVulkan);
   EXPECT_EQ(loaded.config.theme_mode(), "roblox");
   EXPECT_FALSE(loaded.config.use_libsecret());
+  EXPECT_TRUE(loaded.config.show_fps());
   EXPECT_EQ(loaded.config.roblox_library_path(), "rbx_bin/libroblox.so");
 }
 
@@ -433,6 +522,8 @@ network:
       {"MOCKTAIL_FRAME_RATE_LIMIT", "144"},
       {"MOCKTAIL_VSYNC", "off"},
       {"MOCKTAIL_PRESENT_MODE", "immediate"},
+      {"MOCKTAIL_SHOW_FPS", "1"},
+      {"MOCKTAIL_MANGOHUD", "1"},
       {"MOCKTAIL_MULTITHREADED_RENDERING", "0"},
       {"MOCKTAIL_PHYSICS_WORKER_MODE", "auto"},
       {"MOCKTAIL_MEMORY_LIMIT_MB", "8192"},
@@ -453,6 +544,8 @@ network:
   EXPECT_EQ(loaded.config.frame_rate().fixed_fps, 144);
   EXPECT_EQ(loaded.config.vsync_mode(), "off");
   EXPECT_EQ(loaded.config.present_mode(), "immediate");
+  EXPECT_TRUE(loaded.config.show_fps());
+  EXPECT_TRUE(loaded.config.mangohud());
   EXPECT_FALSE(loaded.config.performance().multithreaded_rendering);
   EXPECT_EQ(loaded.config.performance().physics_worker_mode,
             PhysicsWorkerMode::kAuto);
@@ -1043,6 +1136,37 @@ TEST(RuntimeConfigFileTest, ValidatesAndExportsPresentModes) {
   EXPECT_FALSE(ExportRuntimeConfigEnvironment(
       RuntimeConfig::FromEnvironment(invalid), &error));
   unsetenv("MOCKTAIL_PRESENT_MODE");
+}
+
+TEST(RuntimeConfigFileTest, ValidatesAndExportsFrameRateDisplays) {
+  TemporaryDirectory temporary;
+  for (const char* key : {"show_fps", "mangohud"}) {
+    const std::string variable = std::string(key) == "show_fps"
+                                     ? "MOCKTAIL_SHOW_FPS"
+                                     : "MOCKTAIL_MANGOHUD";
+    for (const char* value : {"true", "false", "sometimes"}) {
+      SCOPED_TRACE(std::string(key) + "=" + value);
+      const auto file = temporary.Write(std::string("version: 1\ngraphics:\n  ") +
+                                        key + ": " + value + "\n");
+      const auto loaded = LoadRuntimeConfig(MapEnvironment(), file);
+      if (std::string(value) == "sometimes") {
+        EXPECT_FALSE(loaded);
+        EXPECT_NE(loaded.error.find(key), std::string::npos);
+        continue;
+      }
+      ASSERT_TRUE(loaded) << loaded.error;
+      const bool enabled = std::string(value) == "true";
+      EXPECT_EQ(std::string(key) == "show_fps" ? loaded.config.show_fps()
+                                               : loaded.config.mangohud(),
+                enabled);
+      std::string error;
+      ASSERT_TRUE(ExportRuntimeConfigEnvironment(loaded.config, &error))
+          << error;
+      EXPECT_STREQ(getenv(variable.c_str()), enabled ? "1" : "0");
+    }
+  }
+  unsetenv("MOCKTAIL_SHOW_FPS");
+  unsetenv("MOCKTAIL_MANGOHUD");
 }
 
 TEST(RuntimeConfigFileTest, RejectsNonBooleanPerformancePolicy) {

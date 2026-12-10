@@ -322,7 +322,13 @@ PFN_vkVoidFunction HostDeviceProc(VkDevice device, const char* name) {
              : nullptr;
 }
 
-static std::atomic<uint64_t> g_dispatch_generation{1};
+// Device and queue registrations are rare: a device lives for the whole
+// session. Command buffers come and go while rendering, so they invalidate
+// only the lookups that depend on them. Sharing one generation made every
+// vkAllocateCommandBuffers/vkFreeCommandBuffers send the next submit, fence
+// wait and acquire of every thread through the registry mutex.
+static std::atomic<uint64_t> g_device_generation{1};
+static std::atomic<uint64_t> g_command_buffer_generation{1};
 
 struct ThreadQueueDispatchCache {
   uint64_t generation = 0;
@@ -345,14 +351,27 @@ struct ThreadCommandBufferDispatchCache {
 };
 static thread_local ThreadCommandBufferDispatchCache t_command_buffer_cache;
 
-void InvalidateFastDispatchCaches() {
-  g_dispatch_generation.fetch_add(1, std::memory_order_release);
+// The only registered device, cached per thread. Every command buffer the
+// guest holds then belongs to it, so no per-command-buffer lookup is needed.
+struct ThreadSoleDeviceDispatchCache {
+  uint64_t generation = 0;
+  AdapterState::DeviceDispatch dispatch{};
+};
+static thread_local ThreadSoleDeviceDispatchCache t_sole_device_cache;
+
+void InvalidateDeviceDispatchCaches() {
+  g_device_generation.fetch_add(1, std::memory_order_release);
+  g_command_buffer_generation.fetch_add(1, std::memory_order_release);
+}
+
+void InvalidateCommandBufferDispatchCaches() {
+  g_command_buffer_generation.fetch_add(1, std::memory_order_release);
 }
 
 static const AdapterState::DeviceDispatch kEmptyDeviceDispatch{};
 
 const AdapterState::DeviceDispatch& HostDispatchForQueue(VkQueue queue) {
-  const uint64_t gen = g_dispatch_generation.load(std::memory_order_acquire);
+  const uint64_t gen = g_device_generation.load(std::memory_order_acquire);
   if (__builtin_expect(queue != VK_NULL_HANDLE &&
                            t_queue_cache.queue == queue &&
                            t_queue_cache.generation == gen,
@@ -384,7 +403,7 @@ const AdapterState::DeviceDispatch& HostDispatchForQueue(VkQueue queue) {
 }
 
 const AdapterState::DeviceDispatch& HostDispatchForDevice(VkDevice device) {
-  const uint64_t gen = g_dispatch_generation.load(std::memory_order_acquire);
+  const uint64_t gen = g_device_generation.load(std::memory_order_acquire);
   if (__builtin_expect(device != VK_NULL_HANDLE &&
                            t_device_cache.device == device &&
                            t_device_cache.generation == gen,
@@ -409,9 +428,17 @@ const AdapterState::DeviceDispatch& HostDispatchForDevice(VkDevice device) {
 
 const AdapterState::DeviceDispatch& HostDispatchForCommandBuffer(
     VkCommandBuffer command_buffer) {
-  const uint64_t gen = g_dispatch_generation.load(std::memory_order_acquire);
-  if (__builtin_expect(command_buffer != VK_NULL_HANDLE &&
-                           t_command_buffer_cache.command_buffer ==
+  if (command_buffer == VK_NULL_HANDLE) {
+    return kEmptyDeviceDispatch;
+  }
+  const uint64_t device_gen =
+      g_device_generation.load(std::memory_order_acquire);
+  if (__builtin_expect(t_sole_device_cache.generation == device_gen, 1)) {
+    return t_sole_device_cache.dispatch;
+  }
+  const uint64_t gen =
+      g_command_buffer_generation.load(std::memory_order_acquire);
+  if (__builtin_expect(t_command_buffer_cache.command_buffer ==
                                command_buffer &&
                            t_command_buffer_cache.generation == gen,
                        1)) {
@@ -419,6 +446,11 @@ const AdapterState::DeviceDispatch& HostDispatchForCommandBuffer(
   }
   AdapterState& state = State();
   std::lock_guard<std::mutex> lock(state.mutex);
+  if (state.device_dispatches.size() == 1) {
+    t_sole_device_cache.generation = device_gen;
+    t_sole_device_cache.dispatch = state.device_dispatches.front();
+    return t_sole_device_cache.dispatch;
+  }
   const auto binding = std::find_if(
       state.command_buffer_bindings.begin(),
       state.command_buffer_bindings.end(),
@@ -511,7 +543,7 @@ void RegisterHostDeviceDispatch(VkDevice device,
   } else {
     state.device_dispatches.push_back(dispatch);
   }
-  InvalidateFastDispatchCaches();
+  InvalidateDeviceDispatchCaches();
 }
 
 void RegisterHostQueueBinding(VkDevice device, VkQueue queue) {
@@ -530,7 +562,7 @@ void RegisterHostQueueBinding(VkDevice device, VkQueue queue) {
   } else {
     state.queue_bindings.push_back({queue, device});
   }
-  InvalidateFastDispatchCaches();
+  InvalidateDeviceDispatchCaches();
 }
 
 void RegisterHostCommandBuffers(VkDevice device, VkCommandPool command_pool,
@@ -560,7 +592,7 @@ void RegisterHostCommandBuffers(VkDevice device, VkCommandPool command_pool,
           {command_buffer, device, command_pool});
     }
   }
-  InvalidateFastDispatchCaches();
+  InvalidateCommandBufferDispatchCaches();
 }
 
 void RemoveHostCommandBuffers(VkDevice device, VkCommandPool command_pool,
@@ -585,7 +617,7 @@ void RemoveHostCommandBuffers(VkDevice device, VkCommandPool command_pool,
                        command_buffers + command_buffer_count;
           }),
       state.command_buffer_bindings.end());
-  InvalidateFastDispatchCaches();
+  InvalidateCommandBufferDispatchCaches();
 }
 
 void RemoveHostCommandPoolBindings(VkDevice device,
@@ -602,7 +634,7 @@ void RemoveHostCommandPoolBindings(VkDevice device,
                    binding.command_pool == command_pool;
           }),
       state.command_buffer_bindings.end());
-  InvalidateFastDispatchCaches();
+  InvalidateCommandBufferDispatchCaches();
 }
 
 void RemoveHostDeviceDispatch(VkDevice device) {
@@ -629,7 +661,7 @@ void RemoveHostDeviceDispatch(VkDevice device) {
             return dispatch.device == device;
           }),
       state.device_dispatches.end());
-  InvalidateFastDispatchCaches();
+  InvalidateDeviceDispatchCaches();
 }
 
 bool IsHostWsiExtension(const char* name) {
@@ -959,12 +991,22 @@ bool ShouldLogNegativeVulkanResult(VkResult result, std::uint64_t* occurrence) {
   return count <= 4 || (count & (count - 1)) == 0;
 }
 
+// The progress watchdog names the host call a stalled render thread is stuck
+// in. Only calls that can wait on the GPU, the compositor or another thread
+// can be that call, so only they pay for the bookkeeping: two clock reads and
+// writes to state shared by every thread, on each call. Command buffer
+// recording runs many times per frame on several threads and never waits.
+enum class VulkanCallKind { kMayBlock, kNeverBlocks };
+
 class VulkanCallObservation final {
  public:
-  explicit VulkanCallObservation(const char* call_name)
+  explicit VulkanCallObservation(
+      const char* call_name, VulkanCallKind kind = VulkanCallKind::kMayBlock)
       : call_name_(call_name) {
     if (__builtin_expect(
-            g_vulkan_call_observation_active.load(std::memory_order_relaxed),
+            kind == VulkanCallKind::kMayBlock &&
+                g_vulkan_call_observation_active.load(
+                    std::memory_order_relaxed),
             0)) {
       AdapterState& state = State();
       begin_ = state.note_vulkan_call_begin.load(std::memory_order_acquire);
@@ -1174,6 +1216,12 @@ bool Etc2EmulatedPhysicalDevice(VkPhysicalDevice physical_device) {
 
 void ReleaseEtc2PoolCommandBuffers(VkDevice device,
                                    VkCommandPool command_pool) {
+  // Only command buffers that recorded an emulated upload hold staging
+  // memory. Pools are typically reset every frame, so skip the registry walk
+  // when nothing is pending.
+  if (!State().etc2.HasPendingUploads()) {
+    return;
+  }
   std::vector<VkCommandBuffer> command_buffers;
   {
     AdapterState& state = State();
@@ -1334,7 +1382,7 @@ vkDestroyInstance(VkInstance instance, const VkAllocationCallbacks* allocator) {
     state.device_dispatches.clear();
     state.queue_bindings.clear();
     state.command_buffer_bindings.clear();
-    InvalidateFastDispatchCaches();
+    InvalidateDeviceDispatchCaches();
     state.host_surface_capabilities = nullptr;
     state.host_surface_present_modes = nullptr;
     state.latest_instance = VK_NULL_HANDLE;
@@ -1832,7 +1880,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkWaitForFences(
 
 VKAPI_ATTR VkResult VKAPI_CALL vkResetFences(
     VkDevice device, std::uint32_t fence_count, const VkFence* fences) {
-  VulkanCallObservation observation("vkResetFences");
+  VulkanCallObservation observation("vkResetFences",
+                                    VulkanCallKind::kNeverBlocks);
   const PFN_vkResetFences host_reset =
       HostDispatchForDevice(device).reset_fences;
   if (host_reset == nullptr) {
@@ -1847,7 +1896,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkResetFences(
 VKAPI_ATTR VkResult VKAPI_CALL vkResetCommandPool(
     VkDevice device, VkCommandPool command_pool,
     VkCommandPoolResetFlags flags) {
-  VulkanCallObservation observation("vkResetCommandPool");
+  VulkanCallObservation observation("vkResetCommandPool",
+                                    VulkanCallKind::kNeverBlocks);
   const PFN_vkResetCommandPool host_reset =
       HostDispatchForDevice(device).reset_command_pool;
   if (host_reset == nullptr) {
@@ -1881,7 +1931,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkGetQueryPoolResults(
 VKAPI_ATTR VkResult VKAPI_CALL vkAllocateCommandBuffers(
     VkDevice device, const VkCommandBufferAllocateInfo* allocate_info,
     VkCommandBuffer* command_buffers) {
-  VulkanCallObservation observation("vkAllocateCommandBuffers");
+  VulkanCallObservation observation("vkAllocateCommandBuffers",
+                                    VulkanCallKind::kNeverBlocks);
   const PFN_vkAllocateCommandBuffers host_allocate =
       HostDispatchForDevice(device).allocate_command_buffers;
   if (host_allocate == nullptr) {
@@ -1904,7 +1955,8 @@ VKAPI_ATTR void VKAPI_CALL vkFreeCommandBuffers(
     VkDevice device, VkCommandPool command_pool,
     std::uint32_t command_buffer_count,
     const VkCommandBuffer* command_buffers) {
-  VulkanCallObservation observation("vkFreeCommandBuffers");
+  VulkanCallObservation observation("vkFreeCommandBuffers",
+                                    VulkanCallKind::kNeverBlocks);
   const PFN_vkFreeCommandBuffers host_free =
       HostDispatchForDevice(device).free_command_buffers;
   if (host_free == nullptr) {
@@ -1925,7 +1977,8 @@ VKAPI_ATTR void VKAPI_CALL vkFreeCommandBuffers(
 VKAPI_ATTR void VKAPI_CALL vkDestroyCommandPool(
     VkDevice device, VkCommandPool command_pool,
     const VkAllocationCallbacks* allocator) {
-  VulkanCallObservation observation("vkDestroyCommandPool");
+  VulkanCallObservation observation("vkDestroyCommandPool",
+                                    VulkanCallKind::kNeverBlocks);
   const PFN_vkDestroyCommandPool host_destroy =
       HostDispatchForDevice(device).destroy_command_pool;
   if (host_destroy == nullptr) {
@@ -1941,7 +1994,8 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyCommandPool(
 VKAPI_ATTR VkResult VKAPI_CALL vkBeginCommandBuffer(
     VkCommandBuffer command_buffer,
     const VkCommandBufferBeginInfo* begin_info) {
-  VulkanCallObservation observation("vkBeginCommandBuffer");
+  VulkanCallObservation observation("vkBeginCommandBuffer",
+                                    VulkanCallKind::kNeverBlocks);
   const PFN_vkBeginCommandBuffer host_begin =
       HostDispatchForCommandBuffer(command_buffer).begin_command_buffer;
   if (host_begin == nullptr) {
@@ -1956,7 +2010,8 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBeginCommandBuffer(
 
 VKAPI_ATTR VkResult VKAPI_CALL
 vkEndCommandBuffer(VkCommandBuffer command_buffer) {
-  VulkanCallObservation observation("vkEndCommandBuffer");
+  VulkanCallObservation observation("vkEndCommandBuffer",
+                                    VulkanCallKind::kNeverBlocks);
   const PFN_vkEndCommandBuffer host_end =
       HostDispatchForCommandBuffer(command_buffer).end_command_buffer;
   if (host_end == nullptr) {
@@ -1970,7 +2025,8 @@ vkEndCommandBuffer(VkCommandBuffer command_buffer) {
 
 VKAPI_ATTR VkResult VKAPI_CALL vkResetCommandBuffer(
     VkCommandBuffer command_buffer, VkCommandBufferResetFlags flags) {
-  VulkanCallObservation observation("vkResetCommandBuffer");
+  VulkanCallObservation observation("vkResetCommandBuffer",
+                                    VulkanCallKind::kNeverBlocks);
   const PFN_vkResetCommandBuffer host_reset =
       HostDispatchForCommandBuffer(command_buffer).reset_command_buffer;
   if (host_reset == nullptr) {

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string_view>
 
 namespace mocktail {
@@ -63,7 +64,7 @@ int BionicAddressInfoError(int host_error) noexcept {
     return 2;
   }
   if (host_error == EAI_BADFLAGS) {
-    return 3;
+    return kBionicAddressInfoBadFlags;
   }
   if (host_error == EAI_FAIL) {
     return kBionicAddressInfoFailure;
@@ -99,10 +100,37 @@ int BionicAddressInfoError(int host_error) noexcept {
   return kBionicAddressInfoFailure;
 }
 
-addrinfo HostHints(const BionicAddressInfo* hints) noexcept {
+struct FlagPair {
+  int bionic;
+  int host;
+};
+
+constexpr std::array<FlagPair, 5> kAddressInfoFlags = {{
+    {kBionicAiPassive, AI_PASSIVE},
+    {kBionicAiCanonName, AI_CANONNAME},
+    {kBionicAiNumericHost, AI_NUMERICHOST},
+    {kBionicAiNumericServ, AI_NUMERICSERV},
+    {kBionicAiAddrConfig, AI_ADDRCONFIG},
+}};
+
+constexpr std::array<FlagPair, 5> kNameInfoFlags = {{
+    {kBionicNiNoFqdn, NI_NOFQDN},
+    {kBionicNiNumericHost, NI_NUMERICHOST},
+    {kBionicNiNameReqd, NI_NAMEREQD},
+    {kBionicNiNumericServ, NI_NUMERICSERV},
+    {kBionicNiDgram, NI_DGRAM},
+}};
+
+socklen_t HostBufferLength(size_t length) noexcept {
+  return length > std::numeric_limits<socklen_t>::max()
+             ? std::numeric_limits<socklen_t>::max()
+             : static_cast<socklen_t>(length);
+}
+
+addrinfo HostHints(const BionicAddressInfo* hints, int host_flags) noexcept {
   addrinfo host_hints{};
   if (hints != nullptr) {
-    host_hints.ai_flags = hints->ai_flags;
+    host_hints.ai_flags = host_flags;
     host_hints.ai_family = hints->ai_family;
     host_hints.ai_socktype = hints->ai_socktype;
     host_hints.ai_protocol = hints->ai_protocol;
@@ -122,7 +150,7 @@ bool CopyHostAddressInfo(const addrinfo* host,
       BionicFreeAddressInfo(head);
       return false;
     }
-    node->ai_flags = current->ai_flags;
+    node->ai_flags = BionicAddressInfoFlags(current->ai_flags);
     node->ai_family = current->ai_family;
     node->ai_socktype = current->ai_socktype;
     node->ai_protocol = current->ai_protocol;
@@ -165,6 +193,44 @@ static_assert(sizeof(BionicAddressInfo) == 48,
 static_assert(offsetof(BionicAddressInfo, ai_canonname) == 24);
 static_assert(offsetof(BionicAddressInfo, ai_addr) == 32);
 
+bool HostAddressInfoFlags(int bionic_flags, int* host_flags) noexcept {
+  int remaining = bionic_flags;
+  int translated = 0;
+  for (const FlagPair& flag : kAddressInfoFlags) {
+    if ((remaining & flag.bionic) != 0) {
+      translated |= flag.host;
+      remaining &= ~flag.bionic;
+    }
+  }
+  if (remaining != 0) {
+    return false;
+  }
+  if (host_flags != nullptr) {
+    *host_flags = translated;
+  }
+  return true;
+}
+
+int BionicAddressInfoFlags(int host_flags) noexcept {
+  int translated = 0;
+  for (const FlagPair& flag : kAddressInfoFlags) {
+    if ((host_flags & flag.host) != 0) {
+      translated |= flag.bionic;
+    }
+  }
+  return translated;
+}
+
+int HostNameInfoFlags(int bionic_flags) noexcept {
+  int translated = 0;
+  for (const FlagPair& flag : kNameInfoFlags) {
+    if ((bionic_flags & flag.bionic) != 0) {
+      translated |= flag.host;
+    }
+  }
+  return translated;
+}
+
 bool IsBlockedCrashReportUploadHost(std::string_view host) noexcept {
   while (!host.empty() && host.back() == '.') {
     host.remove_suffix(1);
@@ -188,7 +254,11 @@ int BionicGetAddressInfo(const char* node, const char* service,
     return kBionicAddressInfoNameNotFound;
   }
 
-  const addrinfo host_hints = HostHints(hints);
+  int host_flags = 0;
+  if (hints != nullptr && !HostAddressInfoFlags(hints->ai_flags, &host_flags)) {
+    return kBionicAddressInfoBadFlags;
+  }
+  const addrinfo host_hints = HostHints(hints, host_flags);
   addrinfo* host_result = nullptr;
   const int host_error = ::getaddrinfo(
       node, service, hints != nullptr ? &host_hints : nullptr, &host_result);
@@ -218,6 +288,14 @@ hostent* BionicGetHostByName(const char* name) noexcept {
   return ::gethostbyname(name);
 }
 
+int BionicGetNameInfo(const sockaddr* address, socklen_t address_length,
+                      char* host, size_t host_length, char* service,
+                      size_t service_length, int flags) noexcept {
+  return BionicAddressInfoError(::getnameinfo(
+      address, address_length, host, HostBufferLength(host_length), service,
+      HostBufferLength(service_length), HostNameInfoFlags(flags)));
+}
+
 }  // namespace compat
 }  // namespace mocktail
 
@@ -235,4 +313,14 @@ extern "C" void mocktail_bionic_freeaddrinfo(
 
 extern "C" hostent* mocktail_bionic_gethostbyname(const char* name) {
   return mocktail::compat::BionicGetHostByName(name);
+}
+
+extern "C" int mocktail_bionic_getnameinfo(const sockaddr* address,
+                                           socklen_t address_length,
+                                           char* host, size_t host_length,
+                                           char* service,
+                                           size_t service_length, int flags) {
+  return mocktail::compat::BionicGetNameInfo(address, address_length, host,
+                                             host_length, service,
+                                             service_length, flags);
 }

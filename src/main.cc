@@ -523,6 +523,14 @@ int main(int argc, char* argv[]) {
   if (config_bootstrap.created()) {
     std::cout << "  [runtime] created first-run configuration: "
               << paths.config_file() << '\n';
+  } else if (config_bootstrap.refreshed()) {
+    std::cout << "  [runtime] updated unedited configuration to the current "
+                 "defaults: "
+              << paths.config_file() << '\n';
+  } else if (!config_bootstrap.warning.empty()) {
+    std::cerr << "  [runtime] WARNING: kept unedited configuration with old "
+                 "defaults: "
+              << config_bootstrap.warning << '\n';
   }
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
       runtime_config.config.use_system_proxy()) {

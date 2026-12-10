@@ -217,11 +217,16 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
     const std::string workers = std::to_string(render_worker_count);
     const std::string async_minimum =
         std::to_string(std::min(render_worker_count, kMaximumAsyncMinimum));
-    const std::array<ClientSetting, 4> physics_settings = {{
+    // Roblox splits the collision narrow phase across workers only above this
+    // many contact pairs. Its live Android settings raise the cutoff to 500,
+    // keeping busy scenes on one core; 50 is the value compiled into Roblox
+    // 2.742.1059 and sent by its live desktop settings.
+    const std::array<ClientSetting, 5> physics_settings = {{
         {"FIntTaskSchedulerThreadMin", "0"},
         {"FIntTaskSchedulerAsyncTasksMinimumThreadCount", async_minimum},
         {"FIntTaskSchedulerAutoThreadLimit", workers},
         {"DFIntSimMidPhaseContactPipelineBatchSize", "128"},
+        {"DFIntParallelNarrowPhaseSerialCutoff", "50"},
     }};
     if (!apply_settings(physics_settings)) {
       return false;
@@ -242,78 +247,58 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
     const std::string workers = std::to_string(render_worker_count);
     const std::string occlusion_workers =
         std::to_string(std::max(1, render_worker_count / 2));
-    const char* custom_quality = std::getenv("MOCKTAIL_GRAPHICS_QUALITY");
-    const std::string quality_str =
-        (custom_quality != nullptr && custom_quality[0] != '\0')
-            ? custom_quality
-            : "auto";
-
     // ForceCacheSize settings are byte counts. Let Roblox size its mesh and
     // SLIM content caches; values like 256/128 would cap them to a few bytes.
     // Leave MSAA selection to Roblox or explicit client-settings overrides.
     // Forcing one sample disables anti-aliasing even at maximum quality.
-    const std::array<ClientSetting, 61> rendering_settings = {{
+    //
+    // Never shrink a budget below the value compiled into Roblox. A 128 MiB
+    // texture budget (Roblox: 1024), an 8 MiB orphan budget (64), one texture
+    // compositor job (8), a 32-byte audio cache (200 MB) or terrain physics
+    // cache (16 MiB) evict assets that are still in use: they are streamed,
+    // decoded and uploaded again, which shows as texture pop-in and hitches.
+    // Luau and streaming garbage-collector pacing also stays Roblox-managed;
+    // larger steps finish sooner but lengthen the frames they land in. That
+    // includes FFlagLuauStartupGcSuppression, which Roblox's live Android and
+    // desktop settings turn on (its "LuauGCStartupOptimization" experiment).
+    // The same goes for the texture compositor budget (Roblox: 768).
+    //
+    // Texture resolution stays Roblox's too. FIntTerrainArraySliceSize is
+    // the width and height of each terrain material texture (Roblox: 512);
+    // a value of 4 draws grass, rock and sand from 4x4-texel images, which
+    // looks like terrain textures that never finished loading.
+    //
+    // Terrain and streaming code paths stay Roblox's as well.
+    // FFlagDebugTerrainVTCompressedTextures is a debug switch, off in Roblox
+    // and in its live settings; on a GPU with BC or ASTC formats it compresses
+    // each terrain virtual-texture tile with a compute shader the Android
+    // client never runs in production. Roblox's live Android and desktop
+    // settings switch FFlagStreamingObserverMemoryOptimization off; forcing it
+    // on changes how the client tracks the streamed-in parts of the map.
+    //
+    // The prefix is part of the name: Roblox drops an "FFlag"/"FInt" value
+    // aimed at a flag it registers as dynamic ("DFFlag"/"DFInt"), and the
+    // other way round. Settings that were sent with the wrong prefix never
+    // took effect and are not listed here. Before adding one, check it with
+    // scripts/audit_roblox_fast_flags.py.
+    const std::array<ClientSetting, 17> rendering_settings = {{
         {"FIntSmoothClusterTaskQueueMaxParallelTasks", workers},
         {"FIntOcclusionWorkerThreadCount", occlusion_workers},
         {"FFlagMovePrerenderV2", "True"},
-        {"FFlagGcInParallelWithRenderPrepare3", "True"},
-        {"FIntRenderTextureMipBias", quality_str == "1" ? "2" : "1"},
-        {"FFlagSimRuntimeContentTranscodeBlockingCall", "False"},
-        {"FFlagRenderEnableLowEndLOD", "True"},
-        {"FIntTerrainArraySliceSize", "4"},
-        {"FFlagRenderFixParticlesCulling", "True"},
-        {"FFlagLuauIncrementalGC", "True"},
-        {"FIntLuauGcStepMultiplier", "100"},
-        {"FIntLuauGcGoalRatio", "200"},
-        {"FIntAssetProviderThreads", "2"},
-        {"FFlagUITextureCompressionDesktop", "True"},
-        {"FFlagTCTextureCompressionDesktop", "True"},
-        {"FFlagUITextureUncompressed", "False"},
-        {"FFlagMeshCompression", "True"},
-        {"FFlagPhysicsMeshCompression", "True"},
-        {"FFlagSupportMeshLOD", "True"},
-        {"FFlagMeshLOD", "True"},
         {"FFlagMeshLodApplyGeomMeshOptimizer", "False"},
-        {"FFlagAdaptiveMeshCacheSizeForAndroid", "True"},
         {"FIntDefaultMeshCacheSizeMB", "64"},
-        {"FIntRenderMeshOrphanBudgetMB", "8"},
-        {"FIntTerrainGpuMeshMemoryTargetMib", "32"},
         {"FIntAvatarMeshMemoryMax", "33554432"},
-        {"FIntSmoothTerrainPhysicsCacheSize", "32"},
-        {"FIntRenderTextureTotalBudgetMB", "128"},
-        {"FIntRenderTextureOrphanBudgetMB", "8"},
-        {"FFlagDebugTerrainVTCompressedTextures", "True"},
-        {"FFlagStreamingObserverMemoryOptimization", "True"},
-        {"FIntNetworkStreamingGCMaxMicroSecondLimit", "5000"},
         {"FFlagfeatureFastClusterCacheEnabled", "True"},
         {"FFlagEnableMultiVETextureManagerSharing", "True"},
         {"FFlagVulkanCompressedTextureAliasing", "True"},
-        {"FFlagCSGPublishDedupSolidMesh", "True"},
-        {"FFlagDeduplicateLodRemovalRegions", "True"},
         {"FFlagCurlUsePools", "True"},
-        {"FIntRenderTextureCompositorBudget", "32"},
-        {"FIntTextureCompositorActiveJobs", "1"},
-        {"FIntTextureCompositorLowResFactor", "2"},
-        {"FIntTextureCompositorMeshCache", "16"},
         {"FFlagContentProviderMmapAssets", "True"},
-        {"FIntAssetProviderAssetCacheReadThreadCount", "1"},
-        {"FIntAssetProviderAssetCacheWriteThreadCount", "1"},
-        {"FIntInitialAudioAssetCacheSize", "32"},
         {"FIntAvatarTextureMemoryMax", "33554432"},
         {"FFlagEnableSLIMAvatars", "True"},
         {"FFlagEnableSlimAvatarsDefaultEnabled", "True"},
         {"FFlagLayeredClothingCacheOptimizations", "True"},
-        {"FFlagLuauStartupGcSuppression", "False"},
-        {"FIntLuauGcStepMul", "300"},
-        {"FIntLuauGcGoalCore", "120"},
-        {"FIntLuauGcStartupWorkingSetMb", "64"},
-        {"FIntLuaGcMaxKb", "262144"},
         {"FIntTaskSchedulerMaxTempArenaSizeBytes", "16777216"},
-        {"FFlagLocalStorageArenaOptimization", "True"},
-        {"FIntProjectedMaxBytesUsedForSoundsMB", "32"},
         {"FIntAudioMetadataCacheSizeKB", "2048"},
-        {"FIntDefaultAudioDecodeBufferSizeMs", "50"},
-        {"FIntMaxAudibleSoundChannels", "32"},
     }};
     if (!apply_settings(rendering_settings)) {
       return false;
@@ -333,9 +318,15 @@ bool MergeRuntimeClientSettingsOverrides(const FrameRatePolicy& frame_rate,
                                              &frame_rate_overrides, error)) {
     return false;
   }
+  std::string automatic_quality_overrides;
+  if (!MergeAutomaticQualityClientSettingsOverrides(
+          frame_rate_overrides, &automatic_quality_overrides, error)) {
+    return false;
+  }
   std::string performance_overrides;
   if (!MergePerformanceClientSettingsOverrides(
-          performance, frame_rate_overrides, &performance_overrides, error)) {
+          performance, automatic_quality_overrides, &performance_overrides,
+          error)) {
     return false;
   }
   std::string http_client_overrides;

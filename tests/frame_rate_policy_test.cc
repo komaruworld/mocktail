@@ -82,6 +82,44 @@ TEST(FrameRatePolicyTest, RejectsMalformedAndConflictingOverrides) {
       &merged, &error));
 }
 
+TEST(FrameRatePolicyTest, UsesTheDesktopAutomaticQualityTarget) {
+  std::string merged;
+  std::string error;
+  ASSERT_TRUE(MergeAutomaticQualityClientSettingsOverrides(
+      R"({"DFIntTaskSchedulerTargetFps":"60"})", &merged, &error))
+      << error;
+  const nlohmann::json parsed =
+      nlohmann::json::parse(merged, nullptr, false, true);
+  ASSERT_TRUE(parsed.is_object());
+  // Roblox's live Android settings hold every quality level to 34 ms.
+  EXPECT_EQ(parsed.at("FFlagFRMUseConstantFrameTimeTarget"), "False");
+  EXPECT_EQ(parsed.at("FFlagFRMUseSteppedFrameTimeTarget"), "True");
+  EXPECT_EQ(parsed.at("DFIntFRMConstantFrameTimeTargetMs"), "0");
+  EXPECT_EQ(parsed.at("DFIntTaskSchedulerTargetFps"), "60");
+  // Registered as static switches and a dynamic target in 2.742.1059.
+  EXPECT_FALSE(parsed.contains("DFFlagFRMUseConstantFrameTimeTarget"));
+  EXPECT_FALSE(parsed.contains("FIntFRMConstantFrameTimeTargetMs"));
+}
+
+TEST(FrameRatePolicyTest, KeepsAnExplicitAutomaticQualityOverride) {
+  std::string merged;
+  std::string error;
+  ASSERT_TRUE(MergeAutomaticQualityClientSettingsOverrides(
+      R"({"FFlagFRMUseConstantFrameTimeTarget":"True",)"
+      R"("DFIntFRMConstantFrameTimeTargetMs":"25"})",
+      &merged, &error))
+      << error;
+  const nlohmann::json parsed = nlohmann::json::parse(merged);
+  EXPECT_EQ(parsed.at("FFlagFRMUseConstantFrameTimeTarget"), "True");
+  EXPECT_EQ(parsed.at("DFIntFRMConstantFrameTimeTargetMs"), "25");
+  EXPECT_EQ(parsed.at("FFlagFRMUseSteppedFrameTimeTarget"), "True");
+
+  EXPECT_FALSE(
+      MergeAutomaticQualityClientSettingsOverrides("[]", &merged, &error));
+  EXPECT_FALSE(
+      MergeAutomaticQualityClientSettingsOverrides("{}", nullptr, &error));
+}
+
 } // namespace
 } // namespace runtime
 } // namespace mocktail

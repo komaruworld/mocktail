@@ -156,6 +156,7 @@ class VulkanEtc2Test : public ::testing::TestWithParam<bool> {
                                           const VkAllocationCallbacks*,
                                           VkDeviceMemory* memory) {
     *memory = Handle<VkDeviceMemory>(active->next++);
+    ++active->allocate_calls;
     active->memory_bytes[*memory].resize(info->allocationSize, 0xa5);
     active->last_memory_type = info->memoryTypeIndex;
     return VK_SUCCESS;
@@ -250,6 +251,7 @@ class VulkanEtc2Test : public ::testing::TestWithParam<bool> {
   VkPhysicalDeviceMemoryProperties memory_properties{};
   VkImageCreateInfo last_image{};
   std::uint32_t last_memory_type = UINT32_MAX;
+  unsigned allocate_calls = 0;
   std::atomic<unsigned> map_calls{0};
   std::atomic<unsigned> unmap_calls{0};
   std::unordered_map<VkBuffer, VkDeviceSize> sizes;
@@ -278,6 +280,36 @@ TEST_P(VulkanEtc2Test, UsesCurrentSourceOnEverySubmission) {
   }
   emulation->ReleaseCommandBuffer(command);
   EXPECT_FALSE(emulation->HasPendingUploads());
+}
+
+TEST_P(VulkanEtc2Test, ReusesStagingAfterCommandBufferRelease) {
+  auto source = CreateSource(256 * 256);
+  std::memset(source.data, 0x21, 256 * 256);
+  const auto image = CreateImage(256, 256);
+  const auto first = Handle<VkCommandBuffer>(10);
+  Record(first, source, image, 256, 256);
+  const VkBuffer staging = recorded.at(first);
+  const unsigned allocations = allocate_calls;
+  emulation->ReleaseCommandBuffer(first);
+  EXPECT_EQ(bindings.count(staging), 1U);
+
+  std::memset(source.data, 0x47, 256 * 256);
+  const auto second = Handle<VkCommandBuffer>(11);
+  Record(second, source, image, 256, 256);
+  EXPECT_EQ(recorded.at(second), staging);
+  EXPECT_EQ(allocate_calls, allocations);
+  emulation->PrepareSubmit(&second, 1);
+  EXPECT_EQ(Output(second), Decode(source.data, 256, 256));
+
+  // A much smaller upload does not pin the large buffer.
+  const auto small_image = CreateImage(16, 16);
+  const auto third = Handle<VkCommandBuffer>(12);
+  emulation->ReleaseCommandBuffer(second);
+  Record(third, source, small_image, 16, 16);
+  EXPECT_NE(recorded.at(third), staging);
+
+  emulation->DestroyDevice(device);
+  EXPECT_EQ(bindings.count(staging), 0U);
 }
 
 TEST_P(VulkanEtc2Test, DecodesPaddedRowsAndArrayLayers) {

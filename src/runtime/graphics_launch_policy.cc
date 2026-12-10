@@ -210,14 +210,17 @@ bool ApplyVulkanIcdPolicy(const HostGpus& gpus, std::string* error) {
          SetDefault("VK_ICD_FILENAMES", icd, error);
 }
 
-bool RadvIcdSelected() {
+const char* PinnedDriverManifests() {
   const char* manifests = std::getenv("VK_DRIVER_FILES");
   if (manifests == nullptr || manifests[0] == '\0') {
     manifests = std::getenv("VK_ICD_FILENAMES");
   }
-  if (manifests == nullptr || manifests[0] == '\0') {
-    return false;
-  }
+  return manifests != nullptr && manifests[0] != '\0' ? manifests : nullptr;
+}
+
+}  // namespace
+
+bool OnlyRadvManifests(std::string_view manifests) {
   std::string_view remaining(manifests);
   while (!remaining.empty()) {
     const std::size_t separator = remaining.find(':');
@@ -233,6 +236,16 @@ bool RadvIcdSelected() {
   }
   return false;
 }
+
+bool ShouldRequestMesaEtc2(const char* pinned_manifests, bool amd, bool intel,
+                           bool nvidia) {
+  if (pinned_manifests != nullptr && pinned_manifests[0] != '\0') {
+    return OnlyRadvManifests(pinned_manifests);
+  }
+  return amd && !intel && !nvidia;
+}
+
+namespace {
 
 bool UsesCpuTextureOptions() {
   for (const char* name : {"MOCKTAIL_TEXTURE_OVERRIDE_DIR",
@@ -336,16 +349,24 @@ bool ApplyGraphicsLaunchPolicy(const RuntimeConfig& config,
         !ApplyVulkanIcdPolicy(gpus, error)) {
       return false;
     }
-    if (RadvIcdSelected() &&
+    // Mesa decodes ETC2 on the GPU when asked. Without it Mocktail decodes
+    // every texture upload on the CPU, which stalls the render thread.
+    if (ShouldRequestMesaEtc2(PinnedDriverManifests(), gpus.amd, gpus.intel,
+                              gpus.nvidia) &&
         !SetDefault("vk_require_etc2",
                     UsesCpuTextureOptions() ? "false" : "true", error)) {
       return false;
     }
-    // Low FRM only on Intel-only machines. Hybrid NVIDIA/AMD laptops should
-    // keep the desktop quality default on the discrete GPU.
-    if (gpus.intel && !gpus.nvidia && !gpus.amd &&
-        !SetDefault("MOCKTAIL_GRAPHICS_QUALITY", "1", error)) {
-      return false;
+    if (config.mangohud()) {
+      // MangoHud's implicit Vulkan layer is enabled by MANGOHUD=1. An
+      // explicit MANGOHUD value, including 0, is left alone.
+      if (!SetDefault("MANGOHUD", "1", error)) {
+        return false;
+      }
+      std::fprintf(stderr,
+                   "  [runtime] mangohud: overlay requested "
+                   "(MANGOHUD=%s); it needs the MangoHud Vulkan layer\n",
+                   std::getenv("MANGOHUD"));
     }
   }
   return true;

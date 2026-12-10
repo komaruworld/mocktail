@@ -19,8 +19,10 @@ std::uint64_t DetectHostMemoryBytes();
 // to a PC-class range.
 std::uint64_t CalculateTextureMemoryBudgetBytes(std::uint64_t host_memory_bytes);
 
-// A 0 budget, or a key already present, is preserved: an explicit fflags.json
-// or environment override wins.
+// Publishes the budget, plus the desktop client's texture cache sizes where
+// Roblox's Android settings shrink them. A 0 budget publishes nothing, and a
+// key already present is preserved: an explicit fflags.json or environment
+// override wins.
 bool MergeTextureMemoryClientSettingsOverrides(std::uint64_t budget_bytes,
                                                std::string_view base_json,
                                                std::string* merged_json,
