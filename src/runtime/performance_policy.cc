@@ -253,7 +253,9 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
     // cache (16 MiB) evict assets that are still in use: they are streamed,
     // decoded and uploaded again, which shows as texture pop-in and hitches.
     // Luau and streaming garbage-collector pacing also stays Roblox-managed;
-    // larger steps finish sooner but lengthen the frames they land in.
+    // larger steps finish sooner but lengthen the frames they land in. That
+    // includes FFlagLuauStartupGcSuppression, which Roblox's live Android and
+    // desktop settings turn on (its "LuauGCStartupOptimization" experiment).
     // The same goes for the texture compositor budget (Roblox: 768).
     //
     // Texture resolution stays Roblox's too. FIntTerrainArraySliceSize is
@@ -274,7 +276,7 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
     // other way round. Settings that were sent with the wrong prefix never
     // took effect and are not listed here. Before adding one, check it with
     // scripts/audit_roblox_fast_flags.py.
-    const std::array<ClientSetting, 18> rendering_settings = {{
+    const std::array<ClientSetting, 17> rendering_settings = {{
         {"FIntSmoothClusterTaskQueueMaxParallelTasks", workers},
         {"FIntOcclusionWorkerThreadCount", occlusion_workers},
         {"FFlagMovePrerenderV2", "True"},
@@ -290,7 +292,6 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
         {"FFlagEnableSLIMAvatars", "True"},
         {"FFlagEnableSlimAvatarsDefaultEnabled", "True"},
         {"FFlagLayeredClothingCacheOptimizations", "True"},
-        {"FFlagLuauStartupGcSuppression", "False"},
         {"FIntTaskSchedulerMaxTempArenaSizeBytes", "16777216"},
         {"FIntAudioMetadataCacheSizeKB", "2048"},
     }};

@@ -185,7 +185,7 @@ TEST(PerformancePolicyTest, WorkerModesRetainRobloxManagedAssetCacheSizes) {
     // Garbage-collector pacing decides how long a frame can stall.
     for (const char* collector_pacing :
          {"FIntLuauGcStepMul", "FIntLuauGcGoalCore", "FIntLuaGcMaxKb",
-          "FIntLuauGcStartupWorkingSetMb",
+          "FIntLuauGcStartupWorkingSetMb", "FFlagLuauStartupGcSuppression",
           "FIntNetworkStreamingGCMaxMicroSecondLimit"}) {
       EXPECT_FALSE(parsed.contains(collector_pacing)) << collector_pacing;
     }
