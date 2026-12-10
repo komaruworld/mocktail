@@ -118,6 +118,11 @@ caused by `Color3` errors in the newer SDUI page. An explicit
   "DFIntExample": "120"
 }
 ```
+
+The prefix is part of the name. Roblox ignores a value sent as `FFlag…` or
+`FInt…` when the flag is a dynamic one (`DFFlag…`, `DFInt…`), and the other
+way round, without any message.
+
 ## FAQ
 
 To see the most Frequently Asked Question go check [FAQ.md](FAQ.md)
