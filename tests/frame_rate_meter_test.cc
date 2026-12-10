@@ -73,14 +73,16 @@ TEST(FrameRateMeterTest, FormatsTheWindowTitle) {
             "Mocktail — Roblox | 60 FPS | max 33 ms");
 }
 
-TEST(FrameRateMeterTest, FormatsTheBadgeWithFixedWidthFields) {
+TEST(FrameRateMeterTest, FormatsTheBadgeWithAFixedWidth) {
   FrameRateSample sample;
   sample.frames_per_second = 59.6;
   sample.slowest_frame_ms = 17.2;
-  EXPECT_EQ(FormatFrameRateOverlay(sample), " 60 FPS | max  17 ms");
+  EXPECT_EQ(FormatFrameRateOverlay(sample), " 60 FPS");
   sample.frames_per_second = 144.0;
   sample.slowest_frame_ms = 120.0;
-  EXPECT_EQ(FormatFrameRateOverlay(sample), "144 FPS | max 120 ms");
+  EXPECT_EQ(FormatFrameRateOverlay(sample), "144 FPS");
+  sample.frames_per_second = 1500.0;
+  EXPECT_EQ(FormatFrameRateOverlay(sample), "999 FPS");
 }
 
 TEST(FrameRateOverlayTextTest, StartsHiddenAndCopiesPublishedText) {

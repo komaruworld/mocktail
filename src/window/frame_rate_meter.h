@@ -1,6 +1,7 @@
 #ifndef MOCKTAIL_WINDOW_FRAME_RATE_METER_H_
 #define MOCKTAIL_WINDOW_FRAME_RATE_METER_H_
 
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstddef>
@@ -94,12 +95,12 @@ inline std::string FormatFrameRateTitle(const std::string& base_title,
   return base_title + suffix;
 }
 
-// Text of the in-game badge. Fixed-width fields keep the badge from changing
-// size when the numbers change: " 60 FPS | max  17 ms".
+// Text of the in-game badge, " 60 FPS". The fixed width keeps the badge from
+// changing size; the window title also carries the slowest frame.
 inline std::string FormatFrameRateOverlay(const FrameRateSample& sample) {
-  char text[64];
-  std::snprintf(text, sizeof(text), "%3.0f FPS | max %3.0f ms",
-                sample.frames_per_second, sample.slowest_frame_ms);
+  char text[16];
+  std::snprintf(text, sizeof(text), "%3.0f FPS",
+                std::min(sample.frames_per_second, 999.0));
   return text;
 }
 

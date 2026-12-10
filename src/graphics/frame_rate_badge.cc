@@ -10,10 +10,10 @@ namespace {
 constexpr std::uint32_t kGlyphWidth = 5;
 constexpr std::uint32_t kGlyphHeight = 7;
 constexpr std::uint32_t kGlyphAdvance = kGlyphWidth + 1;
-constexpr std::uint32_t kPaddingX = 3;
+constexpr std::uint32_t kPaddingX = 2;
 constexpr std::uint32_t kPaddingY = 2;
 constexpr std::uint32_t kMaximumScale = 8;
-constexpr std::array<std::uint8_t, 4> kBackground = {0, 0, 0, 170};
+constexpr std::array<std::uint8_t, 4> kBackground = {0, 0, 0, 140};
 constexpr std::array<std::uint8_t, 4> kForeground = {255, 255, 255, 255};
 
 struct Glyph {
@@ -36,13 +36,6 @@ constexpr Glyph kGlyphs[] = {
     {'F', {0x1F, 0x10, 0x10, 0x1E, 0x10, 0x10, 0x10}},
     {'P', {0x1E, 0x11, 0x11, 0x1E, 0x10, 0x10, 0x10}},
     {'S', {0x0F, 0x10, 0x10, 0x0E, 0x01, 0x01, 0x1E}},
-    {'a', {0x00, 0x00, 0x0E, 0x01, 0x0F, 0x11, 0x0F}},
-    {'m', {0x00, 0x00, 0x1A, 0x15, 0x15, 0x11, 0x11}},
-    {'s', {0x00, 0x00, 0x0E, 0x10, 0x0E, 0x01, 0x1E}},
-    {'x', {0x00, 0x00, 0x11, 0x0A, 0x04, 0x0A, 0x11}},
-    {'|', {0x04, 0x04, 0x04, 0x04, 0x04, 0x04, 0x04}},
-    {'-', {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00}},
-    {'.', {0x00, 0x00, 0x00, 0x00, 0x00, 0x0C, 0x0C}},
 };
 
 const Glyph* FindGlyph(char character) {
@@ -64,7 +57,9 @@ void FillPixel(FrameRateBadgeBitmap* bitmap, std::uint32_t x, std::uint32_t y,
 }  // namespace
 
 std::uint32_t FrameRateBadgeScale(std::uint32_t surface_height) {
-  return std::clamp<std::uint32_t>(surface_height / 360, 1, kMaximumScale);
+  // Glyphs about 1.3% of the image height: 7 pixels at 720p, 14 at 800p and
+  // 1080p, 21 at 1440p.
+  return std::clamp<std::uint32_t>(surface_height / 400, 1, kMaximumScale);
 }
 
 bool RasterizeFrameRateBadge(std::string_view text, std::uint32_t scale,

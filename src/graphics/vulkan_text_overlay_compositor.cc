@@ -548,15 +548,15 @@ struct VulkanTextOverlayCompositor::Impl {
     return true;
   }
 
-  // Centered at the top, where Roblox keeps its own buttons in the corners.
+  // Top-right corner, a few pixels from both edges.
   static bool BadgeDraw(const DeviceState& device, const VkExtent2D& extent,
                         Draw* draw) {
     if (device.badge == nullptr || device.badge_width == 0 ||
         device.badge_height == 0 || draw == nullptr) {
       return false;
     }
-    const std::uint64_t margin = 4ULL * device.badge_scale;
-    if (device.badge_width > extent.width ||
+    const std::uint64_t margin = 2ULL * device.badge_scale;
+    if (margin + device.badge_width > extent.width ||
         margin + device.badge_height > extent.height ||
         extent.width >
             static_cast<std::uint32_t>(std::numeric_limits<int>::max()) ||
@@ -564,7 +564,8 @@ struct VulkanTextOverlayCompositor::Impl {
             static_cast<std::uint32_t>(std::numeric_limits<int>::max())) {
       return false;
     }
-    const std::uint32_t x0 = (extent.width - device.badge_width) / 2;
+    const std::uint32_t x0 = static_cast<std::uint32_t>(
+        extent.width - device.badge_width - margin);
     const std::uint32_t y0 = static_cast<std::uint32_t>(margin);
     draw->source = device.badge;
     draw->source_rect = {0.0f, 0.0f, static_cast<float>(device.badge_width),
