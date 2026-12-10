@@ -156,8 +156,23 @@ TEST(PerformancePolicyTest, WorkerModesRetainRobloxManagedAssetCacheSizes) {
          {"FIntRenderTextureTotalBudgetMB", "FIntRenderTextureOrphanBudgetMB",
           "FIntTextureCompositorActiveJobs", "FIntInitialAudioAssetCacheSize",
           "FIntSmoothTerrainPhysicsCacheSize",
-          "FIntDefaultAudioDecodeBufferSizeMs"}) {
+          "FIntDefaultAudioDecodeBufferSizeMs",
+          "FIntRenderTextureCompositorBudget"}) {
       EXPECT_FALSE(parsed.contains(shrunk_budget)) << shrunk_budget;
+    }
+    // Roblox 2.742.1059 registers these as dynamic flags and drops a value
+    // sent under the static prefix, so they never did anything.
+    for (const char* wrong_prefix :
+         {"FIntRenderTextureMipBias", "FFlagUITextureCompressionDesktop",
+          "FFlagTCTextureCompressionDesktop", "FFlagUITextureUncompressed",
+          "FFlagMeshCompression", "FFlagPhysicsMeshCompression",
+          "FFlagSupportMeshLOD", "FFlagCSGPublishDedupSolidMesh",
+          "FIntAssetProviderAssetCacheReadThreadCount",
+          "FIntAssetProviderAssetCacheWriteThreadCount",
+          "FFlagLocalStorageArenaOptimization",
+          "FIntProjectedMaxBytesUsedForSoundsMB",
+          "FIntMaxAudibleSoundChannels"}) {
+      EXPECT_FALSE(parsed.contains(wrong_prefix)) << wrong_prefix;
     }
     // Garbage-collector pacing decides how long a frame can stall.
     for (const char* collector_pacing :

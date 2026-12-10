@@ -242,12 +242,6 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
     const std::string workers = std::to_string(render_worker_count);
     const std::string occlusion_workers =
         std::to_string(std::max(1, render_worker_count / 2));
-    const char* custom_quality = std::getenv("MOCKTAIL_GRAPHICS_QUALITY");
-    const std::string quality_str =
-        (custom_quality != nullptr && custom_quality[0] != '\0')
-            ? custom_quality
-            : "auto";
-
     // ForceCacheSize settings are byte counts. Let Roblox size its mesh and
     // SLIM content caches; values like 256/128 would cap them to a few bytes.
     // Leave MSAA selection to Roblox or explicit client-settings overrides.
@@ -260,18 +254,18 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
     // decoded and uploaded again, which shows as texture pop-in and hitches.
     // Luau and streaming garbage-collector pacing also stays Roblox-managed;
     // larger steps finish sooner but lengthen the frames they land in.
-    const std::array<ClientSetting, 35> rendering_settings = {{
+    // The same goes for the texture compositor budget (Roblox: 768).
+    //
+    // The prefix is part of the name: Roblox drops an "FFlag"/"FInt" value
+    // aimed at a flag it registers as dynamic ("DFFlag"/"DFInt"), and the
+    // other way round. Settings that were sent with the wrong prefix never
+    // took effect and are not listed here; check a flag's kind in the binary
+    // before adding it.
+    const std::array<ClientSetting, 21> rendering_settings = {{
         {"FIntSmoothClusterTaskQueueMaxParallelTasks", workers},
         {"FIntOcclusionWorkerThreadCount", occlusion_workers},
         {"FFlagMovePrerenderV2", "True"},
-        {"FIntRenderTextureMipBias", quality_str == "1" ? "2" : "1"},
         {"FIntTerrainArraySliceSize", "4"},
-        {"FFlagUITextureCompressionDesktop", "True"},
-        {"FFlagTCTextureCompressionDesktop", "True"},
-        {"FFlagUITextureUncompressed", "False"},
-        {"FFlagMeshCompression", "True"},
-        {"FFlagPhysicsMeshCompression", "True"},
-        {"FFlagSupportMeshLOD", "True"},
         {"FFlagMeshLodApplyGeomMeshOptimizer", "False"},
         {"FIntDefaultMeshCacheSizeMB", "64"},
         {"FIntAvatarMeshMemoryMax", "33554432"},
@@ -280,22 +274,15 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
         {"FFlagfeatureFastClusterCacheEnabled", "True"},
         {"FFlagEnableMultiVETextureManagerSharing", "True"},
         {"FFlagVulkanCompressedTextureAliasing", "True"},
-        {"FFlagCSGPublishDedupSolidMesh", "True"},
         {"FFlagCurlUsePools", "True"},
-        {"FIntRenderTextureCompositorBudget", "32"},
         {"FFlagContentProviderMmapAssets", "True"},
-        {"FIntAssetProviderAssetCacheReadThreadCount", "1"},
-        {"FIntAssetProviderAssetCacheWriteThreadCount", "1"},
         {"FIntAvatarTextureMemoryMax", "33554432"},
         {"FFlagEnableSLIMAvatars", "True"},
         {"FFlagEnableSlimAvatarsDefaultEnabled", "True"},
         {"FFlagLayeredClothingCacheOptimizations", "True"},
         {"FFlagLuauStartupGcSuppression", "False"},
         {"FIntTaskSchedulerMaxTempArenaSizeBytes", "16777216"},
-        {"FFlagLocalStorageArenaOptimization", "True"},
-        {"FIntProjectedMaxBytesUsedForSoundsMB", "32"},
         {"FIntAudioMetadataCacheSizeKB", "2048"},
-        {"FIntMaxAudibleSoundChannels", "32"},
     }};
     if (!apply_settings(rendering_settings)) {
       return false;
