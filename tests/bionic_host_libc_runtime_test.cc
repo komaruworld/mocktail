@@ -13,8 +13,10 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include "libc_shim/libc_shim.h"
 
@@ -130,6 +132,48 @@ TEST(BionicHostLibcRuntimeTest, ReturnsAbiSizedAllocatorSnapshot) {
     EXPECT_EQ(snapshot.fordblks, 0U);
     EXPECT_EQ(snapshot.keepcost, 0U);
   }
+}
+
+int g_mallinfo_samples = 0;
+
+mocktail::compat::BionicMallinfoSnapshot CountingMallinfo() noexcept {
+  ++g_mallinfo_samples;
+  mocktail::compat::BionicMallinfoSnapshot snapshot{};
+  snapshot.uordblks = static_cast<size_t>(g_mallinfo_samples);
+  return snapshot;
+}
+
+TEST(BionicHostLibcRuntimeTest, MallinfoCacheWalksTheHeapOncePerInterval) {
+  g_mallinfo_samples = 0;
+  mocktail::compat::BionicMallinfoCache cache(CountingMallinfo, 1000);
+
+  EXPECT_EQ(cache.Get(5000).uordblks, 1U);
+  // Roblox reads uordblks, usmblks and fordblks with three calls in a row.
+  EXPECT_EQ(cache.Get(5000).uordblks, 1U);
+  EXPECT_EQ(cache.Get(5999).uordblks, 1U);
+  EXPECT_EQ(g_mallinfo_samples, 1);
+
+  EXPECT_EQ(cache.Get(6000).uordblks, 2U);
+  EXPECT_EQ(g_mallinfo_samples, 2);
+  // A clock that went backwards cannot keep a stale snapshot forever.
+  EXPECT_EQ(cache.Get(10).uordblks, 3U);
+  EXPECT_EQ(g_mallinfo_samples, 3);
+}
+
+TEST(BionicHostLibcRuntimeTest, GuestMallinfoReusesTheLatestHeapWalk) {
+  std::vector<std::unique_ptr<char[]>> blocks;
+  int difference = 1;
+  // A second pair covers the rare case where the first pair straddles the
+  // end of an earlier test's interval.
+  for (int attempt = 0; attempt < 2 && difference != 0; ++attempt) {
+    const auto first = mocktail_bionic_mallinfo();
+    for (int index = 0; index < 64; ++index) {
+      blocks.emplace_back(new char[4096 + index]);
+    }
+    const auto second = mocktail_bionic_mallinfo();
+    difference = std::memcmp(&first, &second, sizeof(first));
+  }
+  EXPECT_EQ(difference, 0);
 }
 
 TEST(BionicHostLibcRuntimeTest, PreservesValidSysInfoCounters) {

@@ -5,6 +5,7 @@
 #include <locale.h>
 #include <sys/random.h>
 #include <sys/utsname.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <array>
@@ -245,6 +246,17 @@ BionicMallinfoSnapshot BionicMallinfo() noexcept {
   return {};
 }
 
+BionicMallinfoSnapshot BionicMallinfoCache::Get(std::uint64_t now_ns) noexcept {
+  const std::lock_guard<std::mutex> lock(mutex_);
+  if (!sampled_ || now_ns < sampled_at_ns_ ||
+      now_ns - sampled_at_ns_ >= interval_ns_) {
+    snapshot_ = sampler_();
+    sampled_at_ns_ = now_ns;
+    sampled_ = true;
+  }
+  return snapshot_;
+}
+
 bool BionicMallinfoHasHostTelemetry() noexcept {
 #if defined(__GLIBC__) && defined(__GLIBC_PREREQ)
 #if __GLIBC_PREREQ(2, 33)
@@ -383,7 +395,14 @@ extern "C" int mocktail_bionic_atoi(const char* text) {
 }
 
 extern "C" mocktail::compat::BionicMallinfoSnapshot mocktail_bionic_mallinfo() {
-  return mocktail::compat::BionicMallinfo();
+  static mocktail::compat::BionicMallinfoCache cache(
+      mocktail::compat::BionicMallinfo);
+  timespec now{};
+  if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) {
+    return mocktail::compat::BionicMallinfo();
+  }
+  return cache.Get(static_cast<std::uint64_t>(now.tv_sec) * 1000000000ULL +
+                   static_cast<std::uint64_t>(now.tv_nsec));
 }
 
 extern "C" int mocktail_bionic_sysinfo(struct sysinfo* info) {
