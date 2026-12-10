@@ -1,8 +1,12 @@
 #include "compat/bionic_dns_runtime.h"
 
+#include <arpa/inet.h>
 #include <gtest/gtest.h>
 #include <netdb.h>
+#include <netinet/in.h>
 #include <sys/socket.h>
+
+#include <string>
 
 namespace mocktail {
 namespace compat {
@@ -102,6 +106,62 @@ TEST(BionicDnsRuntimeTest, HonorsBionicNumericServiceFlag) {
   ASSERT_NE(result, nullptr);
   EXPECT_EQ(result->ai_flags & ~kBionicAiNumericServ, 0);
   BionicFreeAddressInfo(result);
+}
+
+TEST(BionicDnsRuntimeTest, TranslatesBionicNameInfoFlags) {
+  EXPECT_EQ(HostNameInfoFlags(0), 0);
+  EXPECT_EQ(HostNameInfoFlags(kBionicNiNoFqdn), NI_NOFQDN);
+  EXPECT_EQ(HostNameInfoFlags(kBionicNiNumericHost), NI_NUMERICHOST);
+  EXPECT_EQ(HostNameInfoFlags(kBionicNiNameReqd), NI_NAMEREQD);
+  EXPECT_EQ(HostNameInfoFlags(kBionicNiNumericServ), NI_NUMERICSERV);
+  EXPECT_EQ(HostNameInfoFlags(kBionicNiDgram), NI_DGRAM);
+  // Roblox formats socket addresses with 0xa; read as glibc flags that is
+  // NI_NUMERICSERV | NI_NAMEREQD, a reverse DNS query that must succeed.
+  EXPECT_EQ(HostNameInfoFlags(kBionicNiNumericHost | kBionicNiNumericServ),
+            NI_NUMERICHOST | NI_NUMERICSERV);
+  // Bionic always appends the scope and ignores unknown bits; glibc reads
+  // 0x20 as NI_IDN.
+  EXPECT_EQ(HostNameInfoFlags(kBionicNiWithScopeId), 0);
+  EXPECT_EQ(HostNameInfoFlags(0x40000), 0);
+}
+
+sockaddr_in LoopbackAddress(uint16_t port) {
+  sockaddr_in address{};
+  address.sin_family = AF_INET;
+  address.sin_port = htons(port);
+  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  return address;
+}
+
+TEST(BionicDnsRuntimeTest, FormatsAddressesNumericallyWithBionicFlags) {
+  const sockaddr_in address = LoopbackAddress(80);
+  char host[NI_MAXHOST] = {};
+  char service[NI_MAXSERV] = {};
+  ASSERT_EQ(BionicGetNameInfo(reinterpret_cast<const sockaddr*>(&address),
+                              sizeof(address), host, sizeof(host), service,
+                              sizeof(service),
+                              kBionicNiNumericHost | kBionicNiNumericServ),
+            0);
+  EXPECT_EQ(std::string(host), "127.0.0.1");
+  EXPECT_EQ(std::string(service), "80");
+
+  char host_only[NI_MAXHOST] = {};
+  ASSERT_EQ(mocktail_bionic_getnameinfo(
+                reinterpret_cast<const sockaddr*>(&address), sizeof(address),
+                host_only, sizeof(host_only), nullptr, 0,
+                kBionicNiNumericHost),
+            0);
+  EXPECT_EQ(std::string(host_only), "127.0.0.1");
+}
+
+TEST(BionicDnsRuntimeTest, ReturnsBionicNameInfoErrors) {
+  const sockaddr_in address = LoopbackAddress(80);
+  char host[4] = {};
+  // Bionic EAI_OVERFLOW is 14; glibc returns its own negative code.
+  EXPECT_EQ(BionicGetNameInfo(reinterpret_cast<const sockaddr*>(&address),
+                              sizeof(address), host, sizeof(host), nullptr, 0,
+                              kBionicNiNumericHost),
+            14);
 }
 
 TEST(BionicDnsRuntimeTest, RejectsMissingResultStorage) {

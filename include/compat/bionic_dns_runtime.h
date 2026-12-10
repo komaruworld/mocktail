@@ -4,6 +4,7 @@
 #include <netdb.h>
 #include <sys/socket.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <string_view>
 
@@ -41,6 +42,20 @@ constexpr int kBionicAiAddrConfig = 0x400;
 bool HostAddressInfoFlags(int bionic_flags, int* host_flags) noexcept;
 int BionicAddressInfoFlags(int host_flags) noexcept;
 
+// getnameinfo flags differ the same way: Bionic NI_NUMERICHOST (0x2) is glibc
+// NI_NUMERICSERV, so an untranslated numeric conversion turns into a blocking
+// reverse DNS query (and NI_NUMERICHOST | NI_NUMERICSERV into NI_NAMEREQD).
+constexpr int kBionicNiNoFqdn = 0x1;
+constexpr int kBionicNiNumericHost = 0x2;
+constexpr int kBionicNiNameReqd = 0x4;
+constexpr int kBionicNiNumericServ = 0x8;
+constexpr int kBionicNiDgram = 0x10;
+constexpr int kBionicNiWithScopeId = 0x20;
+
+// Bionic ignores flags it does not know, and always appends the IPv6 scope
+// like glibc does, so NI_WITHSCOPEID and unknown bits translate to nothing.
+int HostNameInfoFlags(int bionic_flags) noexcept;
+
 // Matches only upload infrastructure embedded in the supported Roblox
 // payloads (plus Backtrace's public service suffix). Ordinary Roblox API,
 // asset, auth, and game-session hosts are outside this policy.
@@ -51,6 +66,9 @@ int BionicGetAddressInfo(const char* node, const char* service,
                          BionicAddressInfo** result) noexcept;
 void BionicFreeAddressInfo(BionicAddressInfo* info) noexcept;
 hostent* BionicGetHostByName(const char* name) noexcept;
+int BionicGetNameInfo(const sockaddr* address, socklen_t address_length,
+                      char* host, size_t host_length, char* service,
+                      size_t service_length, int flags) noexcept;
 
 }  // namespace compat
 }  // namespace mocktail
@@ -63,6 +81,10 @@ int mocktail_bionic_getaddrinfo(
     mocktail::compat::BionicAddressInfo** result);
 void mocktail_bionic_freeaddrinfo(mocktail::compat::BionicAddressInfo* info);
 hostent* mocktail_bionic_gethostbyname(const char* name);
+int mocktail_bionic_getnameinfo(const sockaddr* address,
+                                socklen_t address_length, char* host,
+                                size_t host_length, char* service,
+                                size_t service_length, int flags);
 
 }  // extern "C"
 

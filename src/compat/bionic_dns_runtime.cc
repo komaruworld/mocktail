@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <string_view>
 
 namespace mocktail {
@@ -112,6 +113,20 @@ constexpr std::array<FlagPair, 5> kAddressInfoFlags = {{
     {kBionicAiAddrConfig, AI_ADDRCONFIG},
 }};
 
+constexpr std::array<FlagPair, 5> kNameInfoFlags = {{
+    {kBionicNiNoFqdn, NI_NOFQDN},
+    {kBionicNiNumericHost, NI_NUMERICHOST},
+    {kBionicNiNameReqd, NI_NAMEREQD},
+    {kBionicNiNumericServ, NI_NUMERICSERV},
+    {kBionicNiDgram, NI_DGRAM},
+}};
+
+socklen_t HostBufferLength(size_t length) noexcept {
+  return length > std::numeric_limits<socklen_t>::max()
+             ? std::numeric_limits<socklen_t>::max()
+             : static_cast<socklen_t>(length);
+}
+
 addrinfo HostHints(const BionicAddressInfo* hints, int host_flags) noexcept {
   addrinfo host_hints{};
   if (hints != nullptr) {
@@ -206,6 +221,16 @@ int BionicAddressInfoFlags(int host_flags) noexcept {
   return translated;
 }
 
+int HostNameInfoFlags(int bionic_flags) noexcept {
+  int translated = 0;
+  for (const FlagPair& flag : kNameInfoFlags) {
+    if ((bionic_flags & flag.bionic) != 0) {
+      translated |= flag.host;
+    }
+  }
+  return translated;
+}
+
 bool IsBlockedCrashReportUploadHost(std::string_view host) noexcept {
   while (!host.empty() && host.back() == '.') {
     host.remove_suffix(1);
@@ -263,6 +288,14 @@ hostent* BionicGetHostByName(const char* name) noexcept {
   return ::gethostbyname(name);
 }
 
+int BionicGetNameInfo(const sockaddr* address, socklen_t address_length,
+                      char* host, size_t host_length, char* service,
+                      size_t service_length, int flags) noexcept {
+  return BionicAddressInfoError(::getnameinfo(
+      address, address_length, host, HostBufferLength(host_length), service,
+      HostBufferLength(service_length), HostNameInfoFlags(flags)));
+}
+
 }  // namespace compat
 }  // namespace mocktail
 
@@ -280,4 +313,14 @@ extern "C" void mocktail_bionic_freeaddrinfo(
 
 extern "C" hostent* mocktail_bionic_gethostbyname(const char* name) {
   return mocktail::compat::BionicGetHostByName(name);
+}
+
+extern "C" int mocktail_bionic_getnameinfo(const sockaddr* address,
+                                           socklen_t address_length,
+                                           char* host, size_t host_length,
+                                           char* service,
+                                           size_t service_length, int flags) {
+  return mocktail::compat::BionicGetNameInfo(address, address_length, host,
+                                             host_length, service,
+                                             service_length, flags);
 }
