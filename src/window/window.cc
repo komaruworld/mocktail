@@ -2555,7 +2555,11 @@ uint64_t PaceInputPump() {
   const uint64_t delay_ns =
       g_input_pump_pacer.DelayBeforeNextPump(SDL_GetTicksNS());
   if (delay_ns != 0) {
-    SDL_DelayPrecise(delay_ns);
+    // One plain sleep. SDL_DelayPrecise slices the wait into 1 ms sleeps and
+    // then spins, which wakes this thread four or five times per pump for a
+    // precision input polling does not need: the pacer keeps absolute
+    // deadlines, so a late wake-up does not accumulate.
+    SDL_DelayNS(delay_ns);
   }
   return delay_ns;
 }
