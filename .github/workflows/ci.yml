@@ -105,7 +105,7 @@ jobs:
             libcapstone-dev libgtk-4-dev libadwaita-1-dev libwebkitgtk-6.0-dev libsecret-1-dev \
             libutf8proc-dev libfontconfig1-dev libegl-dev libvulkan-dev \
             libplacebo-dev libpng-dev zlib1g-dev \
-            xvfb xauth libgl1-mesa-dri jq patchelf
+            xvfb xauth libgl1-mesa-dri mesa-vulkan-drivers jq patchelf
 
       - name: Build and check native executables
         shell: bash
