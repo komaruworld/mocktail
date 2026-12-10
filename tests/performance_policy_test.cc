@@ -163,6 +163,11 @@ TEST(PerformancePolicyTest, WorkerModesRetainRobloxManagedAssetCacheSizes) {
     // Roblox sizes each terrain material texture from this flag (2.742.1059:
     // 512 texels a side); the 4 once sent here drew terrain from 4x4 images.
     EXPECT_FALSE(parsed.contains("FIntTerrainArraySliceSize"));
+    // Off in Roblox 2.742.1059 and in Roblox's live Android and desktop
+    // settings: a debug-only terrain tile compressor and a change to how the
+    // client tracks streamed-in parts of the map.
+    EXPECT_FALSE(parsed.contains("FFlagDebugTerrainVTCompressedTextures"));
+    EXPECT_FALSE(parsed.contains("FFlagStreamingObserverMemoryOptimization"));
     // Roblox 2.742.1059 registers these as dynamic flags and drops a value
     // sent under the static prefix, so they never did anything.
     for (const char* wrong_prefix :

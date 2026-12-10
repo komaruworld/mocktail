@@ -261,20 +261,26 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
     // a value of 4 draws grass, rock and sand from 4x4-texel images, which
     // looks like terrain textures that never finished loading.
     //
+    // Features Roblox keeps off stay off. FFlagDebugTerrainVTCompressedTextures
+    // is a debug switch, off in Roblox and in its live settings; on a GPU with
+    // BC or ASTC formats it compresses each terrain virtual-texture tile with
+    // a compute shader the Android client never runs in production. Roblox's
+    // live Android and desktop settings switch
+    // FFlagStreamingObserverMemoryOptimization off; forcing it on changes how
+    // the client tracks the streamed-in parts of the map.
+    //
     // The prefix is part of the name: Roblox drops an "FFlag"/"FInt" value
     // aimed at a flag it registers as dynamic ("DFFlag"/"DFInt"), and the
     // other way round. Settings that were sent with the wrong prefix never
     // took effect and are not listed here. Before adding one, check it with
     // scripts/audit_roblox_fast_flags.py.
-    const std::array<ClientSetting, 20> rendering_settings = {{
+    const std::array<ClientSetting, 18> rendering_settings = {{
         {"FIntSmoothClusterTaskQueueMaxParallelTasks", workers},
         {"FIntOcclusionWorkerThreadCount", occlusion_workers},
         {"FFlagMovePrerenderV2", "True"},
         {"FFlagMeshLodApplyGeomMeshOptimizer", "False"},
         {"FIntDefaultMeshCacheSizeMB", "64"},
         {"FIntAvatarMeshMemoryMax", "33554432"},
-        {"FFlagDebugTerrainVTCompressedTextures", "True"},
-        {"FFlagStreamingObserverMemoryOptimization", "True"},
         {"FFlagfeatureFastClusterCacheEnabled", "True"},
         {"FFlagEnableMultiVETextureManagerSharing", "True"},
         {"FFlagVulkanCompressedTextureAliasing", "True"},
