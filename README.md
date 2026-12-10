@@ -103,6 +103,18 @@ Direct AppImage, DEB, and RPM downloads are available from the
 
 </details>
 
+## Frame rate counter
+
+A small `60 FPS` badge appears in the top-right corner of the game, and the
+window title reads `Roblox | 60 FPS | max 17 ms`. `max` is the slowest frame of
+the last half second: when it jumps, the game stuttered. The in-game badge
+needs the default `direct-vulkan` backend.
+
+To hide it, set `show_fps: false` under `graphics:` in
+`$XDG_CONFIG_HOME/mocktail/config.yaml` (usually
+`~/.config/mocktail/config.yaml`). As long as that file has not been edited,
+Mocktail rewrites it when its defaults change; once edited, it is kept as is.
+
 ## FFlag overrides
 
 Put a JSON object in `$XDG_CONFIG_HOME/mocktail/fflags.json` (usually
