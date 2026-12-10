@@ -256,16 +256,20 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
     // larger steps finish sooner but lengthen the frames they land in.
     // The same goes for the texture compositor budget (Roblox: 768).
     //
+    // Texture resolution stays Roblox's too. FIntTerrainArraySliceSize is
+    // the width and height of each terrain material texture (Roblox: 512);
+    // a value of 4 draws grass, rock and sand from 4x4-texel images, which
+    // looks like terrain textures that never finished loading.
+    //
     // The prefix is part of the name: Roblox drops an "FFlag"/"FInt" value
     // aimed at a flag it registers as dynamic ("DFFlag"/"DFInt"), and the
     // other way round. Settings that were sent with the wrong prefix never
     // took effect and are not listed here. Before adding one, check it with
     // scripts/audit_roblox_fast_flags.py.
-    const std::array<ClientSetting, 21> rendering_settings = {{
+    const std::array<ClientSetting, 20> rendering_settings = {{
         {"FIntSmoothClusterTaskQueueMaxParallelTasks", workers},
         {"FIntOcclusionWorkerThreadCount", occlusion_workers},
         {"FFlagMovePrerenderV2", "True"},
-        {"FIntTerrainArraySliceSize", "4"},
         {"FFlagMeshLodApplyGeomMeshOptimizer", "False"},
         {"FIntDefaultMeshCacheSizeMB", "64"},
         {"FIntAvatarMeshMemoryMax", "33554432"},

@@ -160,6 +160,9 @@ TEST(PerformancePolicyTest, WorkerModesRetainRobloxManagedAssetCacheSizes) {
           "FIntRenderTextureCompositorBudget"}) {
       EXPECT_FALSE(parsed.contains(shrunk_budget)) << shrunk_budget;
     }
+    // Roblox sizes each terrain material texture from this flag (2.742.1059:
+    // 512 texels a side); the 4 once sent here drew terrain from 4x4 images.
+    EXPECT_FALSE(parsed.contains("FIntTerrainArraySliceSize"));
     // Roblox 2.742.1059 registers these as dynamic flags and drops a value
     // sent under the static prefix, so they never did anything.
     for (const char* wrong_prefix :
