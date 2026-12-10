@@ -313,9 +313,15 @@ bool MergeRuntimeClientSettingsOverrides(const FrameRatePolicy& frame_rate,
                                              &frame_rate_overrides, error)) {
     return false;
   }
+  std::string automatic_quality_overrides;
+  if (!MergeAutomaticQualityClientSettingsOverrides(
+          frame_rate_overrides, &automatic_quality_overrides, error)) {
+    return false;
+  }
   std::string performance_overrides;
   if (!MergePerformanceClientSettingsOverrides(
-          performance, frame_rate_overrides, &performance_overrides, error)) {
+          performance, automatic_quality_overrides, &performance_overrides,
+          error)) {
     return false;
   }
   std::string http_client_overrides;

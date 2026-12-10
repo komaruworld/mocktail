@@ -41,6 +41,15 @@ bool MergeFrameRateClientSettingsOverrides(const FrameRatePolicy &policy,
                                            std::string *merged_json,
                                            std::string *error);
 
+// Roblox's automatic graphics quality raises the quality level while frames
+// stay under a target time. Its live Android settings use a constant 34 ms
+// (about 29 FPS) at every level; its desktop client ramps the target from
+// 34 ms at level 13 to 19 ms (about 52 FPS) from level 16. Publishes the
+// desktop settings, keeping any explicit override already present.
+bool MergeAutomaticQualityClientSettingsOverrides(std::string_view base_json,
+                                                  std::string *merged_json,
+                                                  std::string *error);
+
 } // namespace runtime
 } // namespace mocktail
 

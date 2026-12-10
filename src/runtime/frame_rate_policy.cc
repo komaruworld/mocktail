@@ -26,6 +26,22 @@ bool SetCompatibleValue(nlohmann::json *object, const char *key,
   return true;
 }
 
+struct ClientSetting {
+  const char *name;
+  const char *value;
+};
+
+// Roblox 2.742.1059 compiles both switches off and the constant target to 0.
+// Its live desktop settings turn the stepped target on; the Android ones turn
+// the constant target on and set it to 34 ms. Prefixes checked with
+// scripts/audit_roblox_fast_flags.py: the switches are static, the target is
+// dynamic.
+constexpr ClientSetting kDesktopAutomaticQualitySettings[] = {
+    {"FFlagFRMUseConstantFrameTimeTarget", "False"},
+    {"FFlagFRMUseSteppedFrameTimeTarget", "True"},
+    {"DFIntFRMConstantFrameTimeTargetMs", "0"},
+};
+
 } // namespace
 
 FrameRatePolicy ParseFrameRatePolicy(std::string_view value) {
@@ -83,6 +99,32 @@ bool MergeFrameRateClientSettingsOverrides(const FrameRatePolicy &policy,
   if (!SetCompatibleValue(&overrides, "DFIntTaskSchedulerTargetFps", target,
                           error)) {
     return false;
+  }
+  *merged_json = overrides.dump();
+  return true;
+}
+
+bool MergeAutomaticQualityClientSettingsOverrides(std::string_view base_json,
+                                                  std::string *merged_json,
+                                                  std::string *error) {
+  if (merged_json == nullptr) {
+    if (error != nullptr) {
+      *error = "automatic quality client-settings output is required";
+    }
+    return false;
+  }
+  nlohmann::json overrides = nlohmann::json::parse(
+      base_json.empty() ? "{}" : base_json, nullptr, false, true);
+  if (overrides.is_discarded() || !overrides.is_object()) {
+    if (error != nullptr) {
+      *error = "client-settings overrides must be a JSON object";
+    }
+    return false;
+  }
+  for (const ClientSetting &setting : kDesktopAutomaticQualitySettings) {
+    if (!overrides.contains(setting.name)) {
+      overrides[setting.name] = setting.value;
+    }
   }
   *merged_json = overrides.dump();
   return true;
