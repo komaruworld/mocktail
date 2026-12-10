@@ -1272,6 +1272,27 @@ TEST_F(JniVmTest, JniStringsPreserveUtf16SurrogatePairsAndModifiedUtf8) {
             std::vector<jchar>(unicode, unicode + 3));
 }
 
+TEST_F(JniVmTest, ReportsAReferenceTableThatKeepsFilling) {
+  JNIEnv *env = vm_->GetJNIEnv();
+  // Half of the 100000 handles the pseudo-VM can hand out.
+  constexpr int kHalfTheTable = 50000;
+  std::vector<jstring> held;
+  held.reserve(kHalfTheTable);
+
+  testing::internal::CaptureStderr();
+  for (int index = 0; index < kHalfTheTable; ++index) {
+    held.push_back(env->NewStringUTF("held"));
+  }
+  const std::string output = testing::internal::GetCapturedStderr();
+  for (auto it = held.rbegin(); it != held.rend(); ++it) {
+    env->DeleteLocalRef(*it);
+  }
+
+  EXPECT_NE(output.find("reference table 50% full"), std::string::npos)
+      << output;
+  EXPECT_EQ(output.find("75% full"), std::string::npos) << output;
+}
+
 TEST_F(JniVmTest, NewStringUtfAcceptsUnicodeAndUsesJniModifiedUtf8) {
   JNIEnv *env = vm_->GetJNIEnv();
   const char standard_utf8[] = "\xf0\x9f\x99\x82\xc3\xa9";
