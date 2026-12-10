@@ -1000,6 +1000,17 @@ target_link_libraries(android_native_window_test PRIVATE
   GTest::gtest_main
 )
 
+add_executable(android_log_stub_test
+  android_log_stub_test.cc
+)
+target_include_directories(android_log_stub_test PRIVATE
+  ${CMAKE_SOURCE_DIR}/include
+)
+target_link_libraries(android_log_stub_test PRIVATE
+  stub_log
+  GTest::gtest_main
+)
+
 add_executable(headless_graphics_test
   headless_graphics_test.cc
 )
@@ -1115,6 +1126,7 @@ if(MOCKTAIL_ENABLE_UPSTREAM_JNIVM)
 endif()
 gtest_discover_tests(libc_shim_test)
 gtest_discover_tests(discord_rpc_test)
+gtest_discover_tests(android_log_stub_test)
 gtest_discover_tests(asset_manager_test)
 gtest_discover_tests(android_looper_test)
 gtest_discover_tests(android_native_window_test)

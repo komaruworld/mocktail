@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdarg>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 
@@ -55,16 +56,28 @@ void mocktail_android_log_set_observer(MocktailAndroidLogObserver observer) {
 int __android_log_print(int prio, const char* tag, const char* fmt, ...) {
   va_list args;
   va_start(args, fmt);
-  va_list observer_args;
-  va_copy(observer_args, args);
-  char message[4096] = {};
+  char message[4096];
+  message[0] = '\0';
+  int ret = 0;
   if (fmt != nullptr) {
-    (void)vsnprintf(message, sizeof(message), fmt, observer_args);
+    va_list message_args;
+    va_copy(message_args, args);
+    ret = vsnprintf(message, sizeof(message), fmt, message_args);
+    va_end(message_args);
   }
-  va_end(observer_args);
-  fprintf(stderr, "[%s/%s] ", PriorityChar(prio), tag ? tag : "?");
-  int ret = fmt != nullptr ? vfprintf(stderr, fmt, args) : 0;
-  fprintf(stderr, "\n");
+  if (ret >= 0 && static_cast<size_t>(ret) < sizeof(message)) {
+    // One write per line. stderr is unbuffered and usually a pipe to the
+    // session log, so separate prefix, body and newline writes cost three
+    // system calls and three wake-ups of the log process, and let lines from
+    // other threads land in between.
+    fprintf(stderr, "[%s/%s] %s\n", PriorityChar(prio), tag ? tag : "?",
+            message);
+  } else {
+    // Longer than the buffer (or a formatting error): keep the full text.
+    fprintf(stderr, "[%s/%s] ", PriorityChar(prio), tag ? tag : "?");
+    ret = fmt != nullptr ? vfprintf(stderr, fmt, args) : 0;
+    fprintf(stderr, "\n");
+  }
   va_end(args);
   NotifyObserver(prio, tag, message);
   return ret;
