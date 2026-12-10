@@ -43,6 +43,38 @@ TEST(TextureMemoryPolicyTest, PublishesTheBudgetWithoutDiscardingOverrides) {
   EXPECT_EQ(parsed.at("FStringGraphicsVulkanShaderMTDenyPattern"), "4318:.*");
 }
 
+TEST(TextureMemoryPolicyTest, RestoresDesktopTextureCacheSizes) {
+  std::string merged;
+  std::string error;
+  ASSERT_TRUE(MergeTextureMemoryClientSettingsOverrides(1024U * kMebibyte,
+                                                        "{}", &merged, &error))
+      << error;
+  const nlohmann::json parsed = nlohmann::json::parse(merged);
+  // Compiled into Roblox 2.742.1059 and used by its desktop client; the live
+  // Android settings send 8 MiB, 8 MiB and 2 jobs.
+  EXPECT_EQ(parsed.at("FIntRenderTextureOrphanBudgetMB"), "64");
+  EXPECT_EQ(parsed.at("FIntRenderTextureOrphanMinBudgetMB"), "64");
+  EXPECT_EQ(parsed.at("DFIntTextureCompositorActiveJobs"), "8");
+  // Roblox registers the compositor job count as a dynamic flag and drops a
+  // value sent under the static prefix.
+  EXPECT_FALSE(parsed.contains("FIntTextureCompositorActiveJobs"));
+}
+
+TEST(TextureMemoryPolicyTest, KeepsAnExplicitTextureCacheOverride) {
+  std::string merged;
+  std::string error;
+  ASSERT_TRUE(MergeTextureMemoryClientSettingsOverrides(
+      1024U * kMebibyte,
+      R"({"FIntRenderTextureOrphanMinBudgetMB":"16",)"
+      R"("DFIntTextureCompositorActiveJobs":"4"})",
+      &merged, &error))
+      << error;
+  const nlohmann::json parsed = nlohmann::json::parse(merged);
+  EXPECT_EQ(parsed.at("FIntRenderTextureOrphanMinBudgetMB"), "16");
+  EXPECT_EQ(parsed.at("DFIntTextureCompositorActiveJobs"), "4");
+  EXPECT_EQ(parsed.at("FIntRenderTextureOrphanBudgetMB"), "64");
+}
+
 TEST(TextureMemoryPolicyTest, KeepsAnExplicitUserOverride) {
   std::string merged;
   std::string error;
@@ -60,8 +92,11 @@ TEST(TextureMemoryPolicyTest, ZeroBudgetPublishesNothing) {
   ASSERT_TRUE(MergeTextureMemoryClientSettingsOverrides(0, "{}", &merged,
                                                         &error))
       << error;
-  EXPECT_FALSE(
-      nlohmann::json::parse(merged).contains("FIntRenderForceVideoMemorySize"));
+  const nlohmann::json parsed = nlohmann::json::parse(merged);
+  EXPECT_FALSE(parsed.contains("FIntRenderForceVideoMemorySize"));
+  // Small hosts keep Roblox's own Android cache sizes as well.
+  EXPECT_FALSE(parsed.contains("FIntRenderTextureOrphanMinBudgetMB"));
+  EXPECT_FALSE(parsed.contains("DFIntTextureCompositorActiveJobs"));
 }
 
 TEST(TextureMemoryPolicyTest, ClampsToTheFastVariableRange) {
