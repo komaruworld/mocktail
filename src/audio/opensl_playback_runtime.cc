@@ -3,8 +3,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -165,6 +167,27 @@ struct RuntimeObject {
   std::atomic<bool> submission_reported{false};
   std::atomic<bool> consumption_reported{false};
 };
+
+// A caller may still hold a handle after its object is gone: an engine
+// destroys its children, and the application then destroys each of them
+// itself. Every entry point rejects such a handle, but only after reading
+// through it, so the storage of the most recently destroyed objects stays
+// allocated. They are few: an engine, an output mix and a player per audio
+// session.
+constexpr std::size_t kRetiredObjectLimit = 64;
+std::mutex g_retired_objects_mutex;
+std::deque<std::unique_ptr<RuntimeObject>> g_retired_objects;
+
+void RetireObject(RuntimeObject* object) {
+  object->magic = 0;
+  std::unique_ptr<RuntimeObject> expired;
+  std::lock_guard<std::mutex> lock(g_retired_objects_mutex);
+  g_retired_objects.emplace_back(object);
+  if (g_retired_objects.size() > kRetiredObjectLimit) {
+    expired = std::move(g_retired_objects.front());
+    g_retired_objects.pop_front();
+  }
+}
 
 RuntimeObject* ResolveActiveObject(RuntimeObject* object) {
   if (object == nullptr || object->magic != kRuntimeObjectMagic) {
@@ -623,8 +646,7 @@ void ObjectDestroy(abi::Object self) {
     std::fprintf(stderr,
                  "[mocktail][audio] OpenSL unrealized player destroyed\n");
   }
-  object->magic = 0;
-  delete object;
+  RetireObject(object);
 }
 
 abi::Result ObjectSetPriority(abi::Object self, abi::Int32 priority,
