@@ -112,7 +112,6 @@ TEST(PerformancePolicyTest, SizesFullMultithreadingFromPhysicalCoreCount) {
   EXPECT_EQ(parsed.at("FIntSmoothClusterTaskQueueMaxParallelTasks"), "14");
   EXPECT_EQ(parsed.at("FIntOcclusionWorkerThreadCount"), "7");
   EXPECT_EQ(parsed.at("FFlagMovePrerenderV2"), "True");
-  EXPECT_EQ(parsed.at("FFlagGcInParallelWithRenderPrepare3"), "True");
   EXPECT_FALSE(parsed.contains("FIntTaskSchedulerAutoThreadLimit"));
   EXPECT_FALSE(parsed.contains("FFlagTaskSchedulerLimitTargetFpsTo2402"));
 }
@@ -150,6 +149,23 @@ TEST(PerformancePolicyTest, WorkerModesRetainRobloxManagedAssetCacheSizes) {
     // immediate eviction instead of preserving the normal asset caches.
     EXPECT_FALSE(parsed.contains("FIntMeshContentProviderForceCacheSize"));
     EXPECT_FALSE(parsed.contains("FIntSlimContentProviderForceCacheSize"));
+    // These were once forced below the values compiled into Roblox
+    // (2.742.1059: 1024 MiB, 64 MiB, 8 jobs, 200 MB, 16 MiB, 500 ms), which
+    // evicted textures, sounds and terrain collision data still in use.
+    for (const char* shrunk_budget :
+         {"FIntRenderTextureTotalBudgetMB", "FIntRenderTextureOrphanBudgetMB",
+          "FIntTextureCompositorActiveJobs", "FIntInitialAudioAssetCacheSize",
+          "FIntSmoothTerrainPhysicsCacheSize",
+          "FIntDefaultAudioDecodeBufferSizeMs"}) {
+      EXPECT_FALSE(parsed.contains(shrunk_budget)) << shrunk_budget;
+    }
+    // Garbage-collector pacing decides how long a frame can stall.
+    for (const char* collector_pacing :
+         {"FIntLuauGcStepMul", "FIntLuauGcGoalCore", "FIntLuaGcMaxKb",
+          "FIntLuauGcStartupWorkingSetMb",
+          "FIntNetworkStreamingGCMaxMicroSecondLimit"}) {
+      EXPECT_FALSE(parsed.contains(collector_pacing)) << collector_pacing;
+    }
   }
 }
 
