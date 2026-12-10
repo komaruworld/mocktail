@@ -259,8 +259,8 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
     // The prefix is part of the name: Roblox drops an "FFlag"/"FInt" value
     // aimed at a flag it registers as dynamic ("DFFlag"/"DFInt"), and the
     // other way round. Settings that were sent with the wrong prefix never
-    // took effect and are not listed here; check a flag's kind in the binary
-    // before adding it.
+    // took effect and are not listed here. Before adding one, check it with
+    // scripts/audit_roblox_fast_flags.py.
     const std::array<ClientSetting, 21> rendering_settings = {{
         {"FIntSmoothClusterTaskQueueMaxParallelTasks", workers},
         {"FIntOcclusionWorkerThreadCount", occlusion_workers},
