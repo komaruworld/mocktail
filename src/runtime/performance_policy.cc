@@ -263,13 +263,13 @@ bool MergePerformanceClientSettingsOverrides(const PerformancePolicy& policy,
     // a value of 4 draws grass, rock and sand from 4x4-texel images, which
     // looks like terrain textures that never finished loading.
     //
-    // Features Roblox keeps off stay off. FFlagDebugTerrainVTCompressedTextures
-    // is a debug switch, off in Roblox and in its live settings; on a GPU with
-    // BC or ASTC formats it compresses each terrain virtual-texture tile with
-    // a compute shader the Android client never runs in production. Roblox's
-    // live Android and desktop settings switch
-    // FFlagStreamingObserverMemoryOptimization off; forcing it on changes how
-    // the client tracks the streamed-in parts of the map.
+    // Terrain and streaming code paths stay Roblox's as well.
+    // FFlagDebugTerrainVTCompressedTextures is a debug switch, off in Roblox
+    // and in its live settings; on a GPU with BC or ASTC formats it compresses
+    // each terrain virtual-texture tile with a compute shader the Android
+    // client never runs in production. Roblox's live Android and desktop
+    // settings switch FFlagStreamingObserverMemoryOptimization off; forcing it
+    // on changes how the client tracks the streamed-in parts of the map.
     //
     // The prefix is part of the name: Roblox drops an "FFlag"/"FInt" value
     // aimed at a flag it registers as dynamic ("DFFlag"/"DFInt"), and the
