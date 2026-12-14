@@ -825,8 +825,18 @@ float QueryWindowDpiScale() {
   if (g_state.sdl_window == nullptr) {
     return 1.0f;
   }
-  const float scale = SDL_GetWindowDisplayScale(g_state.sdl_window);
-  return scale > 0.0f ? scale : 1.0f;
+  int logical_width = 0;
+  int logical_height = 0;
+  int pixel_width = 0;
+  int pixel_height = 0;
+  if (SDL_GetWindowSize(g_state.sdl_window, &logical_width, &logical_height) &&
+      SDL_GetWindowSizeInPixels(g_state.sdl_window, &pixel_width,
+                                &pixel_height) &&
+      logical_width > 0 && pixel_width > 0) {
+    return platform::ComputeSurfaceDensityScale(logical_width, pixel_width);
+  }
+  const float scale = SDL_GetWindowPixelDensity(g_state.sdl_window);
+  return (std::isfinite(scale) && scale > 0.0f) ? scale : 1.0f;
 }
 
 void ResolveNativeWindowHandle() {

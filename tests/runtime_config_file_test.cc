@@ -175,9 +175,9 @@ TEST(RuntimeConfigBootstrapTest,
             "units.\n  "
             "height: 720",
             "# String (default: Roblox): window title.\n  title: Roblox",
-            "# Boolean (default: false): render at physical display-pixel density instead\n  "
-            "# of the logical desktop resolution. Enable only for sharper high-DPI output.\n  "
-            "high_dpi: false",
+            "# Boolean (default: true): render at physical display-pixel density instead\n  "
+            "# of the logical desktop resolution. Set to false to opt out of HiDPI output.\n  "
+            "high_dpi: true",
            "# HostAbi profile, run two isolated canaries with the selected "
            "graphics\n  "
            "# backend, and promote only on success. An existing current "
@@ -634,12 +634,12 @@ TEST(RuntimeConfigFileTest, ExportsHighDpiWindowPolicy) {
       RuntimeConfig::FromEnvironment(MapEnvironment());
   ASSERT_TRUE(ExportRuntimeConfigEnvironment(default_config, &error)) << error;
   ASSERT_NE(getenv("MOCKTAIL_WIN_HIGH_DPI"), nullptr);
-  EXPECT_STREQ(getenv("MOCKTAIL_WIN_HIGH_DPI"), "0");
-
-  const RuntimeConfig high_dpi = RuntimeConfig::FromEnvironment(
-      MapEnvironment({{"MOCKTAIL_WIN_HIGH_DPI", "1"}}));
-  ASSERT_TRUE(ExportRuntimeConfigEnvironment(high_dpi, &error)) << error;
   EXPECT_STREQ(getenv("MOCKTAIL_WIN_HIGH_DPI"), "1");
+
+  const RuntimeConfig low_dpi = RuntimeConfig::FromEnvironment(
+      MapEnvironment({{"MOCKTAIL_WIN_HIGH_DPI", "0"}}));
+  ASSERT_TRUE(ExportRuntimeConfigEnvironment(low_dpi, &error)) << error;
+  EXPECT_STREQ(getenv("MOCKTAIL_WIN_HIGH_DPI"), "0");
   unsetenv("MOCKTAIL_WIN_HIGH_DPI");
 }
 

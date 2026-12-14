@@ -37,8 +37,7 @@ Status RobloxWindowInputRuntime::Initialize() {
                          "SDL input window is unavailable");
   }
   Status status = text_surface_overlay_.Initialize(
-      {window_viewport.pixel_width, window_viewport.pixel_height,
-       window_viewport.dpi_scale});
+      {window_viewport.pixel_width, window_viewport.pixel_height});
   if (!status.ok()) {
     return status;
   }
@@ -101,7 +100,7 @@ void RobloxWindowInputRuntime::PlatformEventCallback(
   if (const auto* resized =
           std::get_if<platform::WindowResizedEvent>(&event.payload)) {
     (void)self->text_surface_overlay_.UpdateViewport(
-        {resized->pixel_width, resized->pixel_height, resized->density_scale});
+        {resized->pixel_width, resized->pixel_height});
   }
   (void)self->runtime_.HandleEvent(event);
   if (const auto* focus =

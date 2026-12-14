@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "mocktail/status.h"
+#include "runtime/display_size.h"
 #include "runtime/game_session_coordinator.h"
 #include "runtime/roblox_app_lifecycle.h"
 #include "runtime/roblox_capability_resolver.h"
@@ -108,8 +109,8 @@ struct RobloxGameSessionJniObjects {
 struct RobloxGameSurfaceJniConfig {
   std::string asset_folder_path = "rbx_bin/assets";
   float dpi_scale = 1.0f;
-  int32_t viewport_width_mm = 203;
-  int32_t viewport_height_mm = 114;
+  int32_t viewport_width_mm = PixelsToMillimeters(1280);
+  int32_t viewport_height_mm = PixelsToMillimeters(720);
   bool is_touch_device = false;
   bool is_mouse_device = true;
   bool is_keyboard_device = true;

@@ -15,12 +15,8 @@ namespace runtime {
 struct RobloxTextOverlayViewport {
   int width = 0;
   int height = 0;
-  float density_scale = 1.0F;
 
-  bool valid() const {
-    return width > 0 && height > 0 && std::isfinite(density_scale) &&
-           density_scale > 0.0F;
-  }
+  bool valid() const { return width > 0 && height > 0; }
   int coordinate_width() const;
   int coordinate_height() const;
 };

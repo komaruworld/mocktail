@@ -97,15 +97,11 @@ bool NativeGeometryIntersectsViewport(
 }  // namespace
 
 int RobloxTextOverlayViewport::coordinate_width() const {
-  return valid() ? static_cast<int>(
-                       std::lround(static_cast<float>(width) / density_scale))
-                 : 0;
+  return valid() ? width : 0;
 }
 
 int RobloxTextOverlayViewport::coordinate_height() const {
-  return valid() ? static_cast<int>(
-                       std::lround(static_cast<float>(height) / density_scale))
-                 : 0;
+  return valid() ? height : 0;
 }
 
 RobloxTextOverlayPresentation::~RobloxTextOverlayPresentation() {

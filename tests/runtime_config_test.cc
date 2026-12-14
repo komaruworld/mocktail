@@ -1,8 +1,10 @@
+#include "runtime/display_size.h"
 #include "runtime/runtime_config.h"
 #include "runtime/system_proxy.h"
 
 #include <gtest/gtest.h>
 
+#include <limits>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -43,7 +45,7 @@ TEST(RuntimeConfigTest, UsesSupportedDefaults) {
   EXPECT_EQ(config.window().width, 1280);
   EXPECT_EQ(config.window().height, 720);
   EXPECT_EQ(config.window().title, "Roblox");
-  EXPECT_FALSE(config.window().high_dpi);
+  EXPECT_TRUE(config.window().high_dpi);
   EXPECT_TRUE(config.window().high_dpi_valid);
   EXPECT_EQ(config.theme_mode(), "roblox");
   EXPECT_FALSE(config.input_capabilities().touch_enabled);
@@ -471,6 +473,47 @@ TEST(RuntimeConfigTest, ReportsUnsafeOverridesInStablePolicyOrder) {
                 "MOCKTAIL_CALL_REAL_APP_BRIDGE_START_THREAD",
                 "MOCKTAIL_SEND_GAME_LOADED_THREAD",
             }));
+}
+
+TEST(DisplaySizeTest, TranslatesAndroidDensityAndMillimetersAcrossScales) {
+  EXPECT_EQ(DensityDpiFromScale(1.0f), 160);
+  EXPECT_EQ(DensityDpiFromScale(1.25f), 200);
+  EXPECT_EQ(DensityDpiFromScale(1.5f), 240);
+  EXPECT_EQ(DensityDpiFromScale(2.0f), 320);
+
+  // Physical viewport millimeters remain invariant across HiDPI scales and
+  // match RobloxGameSurfaceJniConfig defaults (203x114 mm for 1280x720 dp).
+  EXPECT_EQ(PixelsToMillimeters(1280, 1.0f), 203);
+  EXPECT_EQ(PixelsToMillimeters(720, 1.0f), 114);
+  EXPECT_EQ(PixelsToMillimeters(1920, 1.5f), 203);
+  EXPECT_EQ(PixelsToMillimeters(1080, 1.5f), 114);
+  EXPECT_EQ(PixelsToMillimeters(2560, 2.0f), 203);
+  EXPECT_EQ(PixelsToMillimeters(1440, 2.0f), 114);
+
+  EXPECT_EQ(PixelsToDp(1280, 1.0f), 1280);
+  EXPECT_EQ(PixelsToDp(1920, 1.5f), 1280);
+  EXPECT_EQ(PixelsToDp(1080, 1.5f), 720);
+  EXPECT_EQ(PixelsToDp(2560, 2.0f), 1280);
+  EXPECT_EQ(PixelsToDp(1440, 2.0f), 720);
+}
+
+TEST(DisplaySizeTest, RejectsInvalidOrOutOfRangeDisplayScales) {
+  EXPECT_FLOAT_EQ(ParseDisplayScale(nullptr), 1.0f);
+  EXPECT_FLOAT_EQ(ParseDisplayScale(""), 1.0f);
+  EXPECT_FLOAT_EQ(ParseDisplayScale("1.5x"), 1.0f);
+  EXPECT_FLOAT_EQ(ParseDisplayScale("0"), 1.0f);
+  EXPECT_FLOAT_EQ(ParseDisplayScale("-2.0"), 1.0f);
+  EXPECT_FLOAT_EQ(ParseDisplayScale("8.5"), 1.0f);
+  EXPECT_FLOAT_EQ(ParseDisplayScale("1.5"), 1.5f);
+
+  EXPECT_FLOAT_EQ(SanitizeDisplayScale(0.0f), 1.0f);
+  EXPECT_FLOAT_EQ(SanitizeDisplayScale(-1.0f), 1.0f);
+  EXPECT_FLOAT_EQ(SanitizeDisplayScale(8.5f), 1.0f);
+  EXPECT_FLOAT_EQ(
+      SanitizeDisplayScale(std::numeric_limits<float>::quiet_NaN()), 1.0f);
+  EXPECT_FLOAT_EQ(
+      SanitizeDisplayScale(std::numeric_limits<float>::infinity()), 1.0f);
+  EXPECT_EQ(DensityDpiFromScale(std::numeric_limits<float>::quiet_NaN()), 160);
 }
 
 }  // namespace

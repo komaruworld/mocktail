@@ -288,7 +288,8 @@ jint IntResultForName(const char* name) {
         .height;
   }
   if (std::strcmp(name, "getDensityDpi") == 0) {
-    return 160;
+    return mocktail::runtime::DensityDpiFromScale(
+        mocktail::runtime::ReadDisplayScaleFromEnvironment());
   }
   if (std::strcmp(name, "getApiVersion") == 0 ||
       std::strcmp(name, "getAndroidApiVersion") == 0 ||
@@ -1570,15 +1571,18 @@ jobject MakeDeviceStaticParamsObject() {
     const mocktail::runtime::DisplaySize host_display =
         mocktail::runtime::ParseDisplaySize(
             std::getenv(mocktail::runtime::kDisplaySizeEnvironment));
+    const float display_scale =
+        mocktail::runtime::ReadDisplayScaleFromEnvironment();
     SetIntFieldRaw(object, "screenWidth", host_display.width);
     SetIntFieldRaw(object, "screenHeight", host_display.height);
-    SetIntFieldRaw(object, "screenDensityDpi", 160);
+    SetIntFieldRaw(object, "screenDensityDpi",
+                   mocktail::runtime::DensityDpiFromScale(display_scale));
     SetIntFieldRaw(object, "apiVersion", 33);
     SetIntFieldRaw(object, "sdkVersion", 33);
-    SetFloatFieldRaw(object, "density", 1.0f);
-    SetFloatFieldRaw(object, "scaledDensity", 1.0f);
-    SetFloatFieldRaw(object, "xdpi", 160.0f);
-    SetFloatFieldRaw(object, "ydpi", 160.0f);
+    SetFloatFieldRaw(object, "density", display_scale);
+    SetFloatFieldRaw(object, "scaledDensity", display_scale);
+    SetFloatFieldRaw(object, "xdpi", 160.0f * display_scale);
+    SetFloatFieldRaw(object, "ydpi", 160.0f * display_scale);
   }
   return object;
 }
@@ -1762,25 +1766,33 @@ void EnsureAndroidObjectGraph() {
   const mocktail::runtime::DisplaySize host_display =
       mocktail::runtime::ParseDisplaySize(
           std::getenv(mocktail::runtime::kDisplaySizeEnvironment));
+  const float display_scale =
+      mocktail::runtime::ReadDisplayScaleFromEnvironment();
+  const std::int32_t density_dpi =
+      mocktail::runtime::DensityDpiFromScale(display_scale);
+  const std::int32_t dp_width =
+      mocktail::runtime::PixelsToDp(host_window.width, display_scale);
+  const std::int32_t dp_height =
+      mocktail::runtime::PixelsToDp(host_window.height, display_scale);
   SetIntFieldRaw(display, "width", host_display.width);
   SetIntFieldRaw(display, "height", host_display.height);
   SetIntFieldRaw(display, "rotation", 0);
   SetIntFieldRaw(display_metrics, "widthPixels", host_display.width);
   SetIntFieldRaw(display_metrics, "heightPixels", host_display.height);
-  SetIntFieldRaw(display_metrics, "densityDpi", 160);
-  SetFloatFieldRaw(display_metrics, "density", 1.0f);
-  SetFloatFieldRaw(display_metrics, "scaledDensity", 1.0f);
-  SetFloatFieldRaw(display_metrics, "xdpi", 160.0f);
-  SetFloatFieldRaw(display_metrics, "ydpi", 160.0f);
+  SetIntFieldRaw(display_metrics, "densityDpi", density_dpi);
+  SetFloatFieldRaw(display_metrics, "density", display_scale);
+  SetFloatFieldRaw(display_metrics, "scaledDensity", display_scale);
+  SetFloatFieldRaw(display_metrics, "xdpi", 160.0f * display_scale);
+  SetFloatFieldRaw(display_metrics, "ydpi", 160.0f * display_scale);
   const PlatformIdentity identity =
       CurrentVM() != nullptr ? CurrentVM()->GetPlatformIdentitySnapshot()
                              : PlatformIdentity{};
   SetIntFieldRaw(configuration, "orientation", 2);
-  SetIntFieldRaw(configuration, "densityDpi", 160);
-  SetIntFieldRaw(configuration, "screenWidthDp", host_window.width);
-  SetIntFieldRaw(configuration, "screenHeightDp", host_window.height);
+  SetIntFieldRaw(configuration, "densityDpi", density_dpi);
+  SetIntFieldRaw(configuration, "screenWidthDp", dp_width);
+  SetIntFieldRaw(configuration, "screenHeightDp", dp_height);
   SetIntFieldRaw(configuration, "smallestScreenWidthDp",
-                 std::min(host_window.width, host_window.height));
+                 std::min(dp_width, dp_height));
   SetIntFieldRaw(configuration, "touchscreen", identity.touch_enabled ? 3 : 1);
   SetIntFieldRaw(configuration, "keyboard", identity.keyboard_enabled ? 2 : 1);
   SetIntFieldRaw(configuration, "keyboardHidden",
@@ -4148,8 +4160,18 @@ jobject CreateAndroidConfiguration(JNIEnv* env) {
   const PlatformIdentity identity =
       CurrentVM() != nullptr ? CurrentVM()->GetPlatformIdentitySnapshot()
                              : PlatformIdentity{};
+  const float display_scale =
+      mocktail::runtime::ReadDisplayScaleFromEnvironment();
+  const mocktail::runtime::DisplaySize config_window =
+      mocktail::runtime::ParseDisplaySize(
+          std::getenv(mocktail::runtime::kWindowSizeEnvironment));
+  const std::int32_t dp_width =
+      mocktail::runtime::PixelsToDp(config_window.width, display_scale);
+  const std::int32_t dp_height =
+      mocktail::runtime::PixelsToDp(config_window.height, display_scale);
   SetIntFieldRaw(configuration, "colorMode", 0);
-  SetIntFieldRaw(configuration, "densityDpi", 160);
+  SetIntFieldRaw(configuration, "densityDpi",
+                 mocktail::runtime::DensityDpiFromScale(display_scale));
   SetIntFieldRaw(configuration, "fontWeightAdjustment", 0);
   SetIntFieldRaw(configuration, "hardKeyboardHidden",
                  identity.keyboard_enabled ? 1 : 2);
@@ -4161,14 +4183,11 @@ jobject CreateAndroidConfiguration(JNIEnv* env) {
   SetIntFieldRaw(configuration, "navigation", 1);
   SetIntFieldRaw(configuration, "navigationHidden", 1);
   SetIntFieldRaw(configuration, "orientation", 2);
-  const mocktail::runtime::DisplaySize config_window =
-      mocktail::runtime::ParseDisplaySize(
-          std::getenv(mocktail::runtime::kWindowSizeEnvironment));
-  SetIntFieldRaw(configuration, "screenHeightDp", config_window.height);
+  SetIntFieldRaw(configuration, "screenHeightDp", dp_height);
   SetIntFieldRaw(configuration, "screenLayout", 0);
-  SetIntFieldRaw(configuration, "screenWidthDp", config_window.width);
+  SetIntFieldRaw(configuration, "screenWidthDp", dp_width);
   SetIntFieldRaw(configuration, "smallestScreenWidthDp",
-                 std::min(config_window.width, config_window.height));
+                 std::min(dp_width, dp_height));
   SetIntFieldRaw(configuration, "touchscreen", identity.touch_enabled ? 3 : 1);
   SetIntFieldRaw(configuration, "uiMode", 0);
   return configuration;

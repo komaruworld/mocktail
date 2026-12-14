@@ -36,7 +36,7 @@ RobloxInputDispatchResult Result(RobloxInputDispatchState state,
 platform::SurfaceCoordinateTransform CoordinateTransform(
     const RobloxInputViewport& viewport) {
   return {viewport.logical_width, viewport.logical_height, viewport.pixel_width,
-          viewport.pixel_height, viewport.density_scale};
+          viewport.pixel_height};
 }
 
 }  // namespace

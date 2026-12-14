@@ -211,8 +211,6 @@ bool SdlTextInputBackend::SetArea(const TextInputArea& area) {
                                  &transform.pixel_height)) {
     return false;
   }
-  const float density_scale = SDL_GetWindowDisplayScale(window);
-  transform.density_scale = density_scale > 0.0F ? density_scale : 1.0F;
   if (!transform.valid()) {
     return false;
   }

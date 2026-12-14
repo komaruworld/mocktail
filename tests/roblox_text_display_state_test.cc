@@ -88,7 +88,7 @@ TEST(RobloxTextDisplayStateTest, RejectsDetachedFallbackForMissingGeometry) {
 
 TEST(RobloxTextDisplayStateTest, RendersCompactChatFields) {
   RobloxTextSurfaceOverlay overlay;
-  ASSERT_TRUE(overlay.Initialize({1630, 985, 1.145833F}).ok());
+  ASSERT_TRUE(overlay.Initialize({1630, 985}).ok());
   const std::string text = "chat test";
   auto show = Show(1, text, 9);
   // Actual NativeTextBoxInfo from MIC UP; 17px is a valid chat line.
@@ -322,9 +322,9 @@ TEST(RobloxTextDisplayStateTest,
 }
 
 TEST(RobloxTextDisplayStateTest,
-     PublishesNativeTextGeometryInAndroidDensityCoordinates) {
+     PublishesNativeTextGeometryInPhysicalSurfaceCoordinates) {
   RobloxTextSurfaceOverlay overlay;
-  ASSERT_TRUE(overlay.Initialize({1624, 811, 1.145833F}).ok());
+  ASSERT_TRUE(overlay.Initialize({1624, 811}).ok());
   RobloxTextDisplaySink sink = overlay.sink();
   const std::string text = "density mapped";
   RobloxTextDisplayUpdate show = Show(10, text, 0);
@@ -336,8 +336,8 @@ TEST(RobloxTextDisplayStateTest,
 
   MocktailTextOverlayFrameInfo frame;
   ASSERT_TRUE(overlay.QueryFrame(&frame));
-  EXPECT_EQ(frame.coordinate_width, 1417U);
-  EXPECT_EQ(frame.coordinate_height, 708U);
+  EXPECT_EQ(frame.coordinate_width, 1624U);
+  EXPECT_EQ(frame.coordinate_height, 811U);
   EXPECT_EQ(frame.x, 943);
   EXPECT_EQ(frame.y, 527);
   EXPECT_EQ(frame.width, 409U);
@@ -400,7 +400,7 @@ TEST(RobloxTextDisplayStateTest, MatchesApkHorizontalGravityEnum) {
 
 TEST(RobloxTextDisplayStateTest, UsesNativeTextOriginRegardlessOfFieldPosition) {
   RobloxTextSurfaceOverlay overlay;
-  ASSERT_TRUE(overlay.Initialize({2560, 1440, 1.145833F}).ok());
+  ASSERT_TRUE(overlay.Initialize({2560, 1440}).ok());
   RobloxTextDisplaySink sink = overlay.sink();
   const std::string text = "search text";
 
@@ -444,7 +444,7 @@ TEST(RobloxTextDisplayStateTest, UsesNativeTextOriginRegardlessOfFieldPosition) 
 
 TEST(RobloxTextDisplayStateTest, LongSearchTextScrollsWithinNativeWidth) {
   RobloxTextSurfaceOverlay overlay;
-  ASSERT_TRUE(overlay.Initialize({2560, 1440, 1.145833F}).ok());
+  ASSERT_TRUE(overlay.Initialize({2560, 1440}).ok());
   RobloxTextDisplaySink sink = overlay.sink();
   const std::string text(512, 'M');
   RobloxTextDisplayUpdate show = Show(1, text, 0);
