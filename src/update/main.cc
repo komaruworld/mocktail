@@ -185,6 +185,7 @@ void Usage(std::ostream& output) {
             "Commands:\n"
             "  update [--startup-preflight] [--no-latest-check] "
             "[--skip-canary] [--download-only]\n"
+            "  update --recover-outdated\n"
             "  check-latest\n"
             "  verify-current\n"
             "  verify-apk APK\n"
@@ -350,6 +351,8 @@ int main(int argc, char** argv) {
     const std::string_view option = argv[index];
     if (option == "--startup-preflight") {
       request.startup_preflight = true;
+    } else if (option == "--recover-outdated") {
+      request.recover_outdated = true;
     } else if (option == "--no-latest-check") {
       request.check_latest = false;
     } else if (option == "--download-only") {
@@ -371,6 +374,14 @@ int main(int argc, char** argv) {
                  "--skip-canary\n";
     return 2;
   }
+  if (request.recover_outdated &&
+      (request.startup_preflight || request.download_only ||
+       !request.check_latest || !request.run_canary ||
+       request.force_run_latest)) {
+    std::cerr << "[native-updater] --recover-outdated requires a verified "
+                 "update check and cannot be combined with other options\n";
+    return 2;
+  }
   if (request.force_run_latest) {
     std::cerr << "[native-updater] WARNING: latest Roblox will run once without "
                  "approval and will not become the active payload\n";
@@ -382,6 +393,12 @@ int main(int argc, char** argv) {
   }
   if (!updated) {
     std::cerr << "[native-updater] " << updated.error << '\n';
+    return 1;
+  }
+  if (request.recover_outdated && !updated.changed) {
+    std::cerr << "[native-updater] No newer compatible Roblox client was "
+                 "installed. "
+              << updated.message << '\n';
     return 1;
   }
   if (!updated.message.empty()) {

@@ -33,6 +33,7 @@ struct UpdateRequest {
   bool check_latest = true;
   bool run_canary = true;
   bool download_only = false;
+  bool recover_outdated = false;
   // Explicit manual escape hatch. It launches the provider latest once with a
   // derived candidate profile and never promotes it into current.json.
   bool force_run_latest = false;

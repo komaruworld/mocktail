@@ -823,6 +823,19 @@ TEST_F(UpdateCoordinatorTest, DisabledAutomaticUpdatesDoNotDownloadOrActivate) {
             "disabled");
 }
 
+TEST_F(UpdateCoordinatorTest, OutdatedRecoveryRespectsDisabledAutomaticUpdates) {
+  Write(paths.config_file, "updates:\n  automatic: false\n");
+  const auto original = ReadFile(paths.data_root / "current.json");
+  UpdateRequest request;
+  request.recover_outdated = true;
+  const auto result = RunUpdate(paths, request, &provider);
+  EXPECT_FALSE(result);
+  EXPECT_EQ(result.error, "automatic Roblox updates are disabled");
+  EXPECT_EQ(provider.checks, 0);
+  EXPECT_EQ(provider.downloads, 0);
+  EXPECT_EQ(ReadFile(paths.data_root / "current.json"), original);
+}
+
 TEST_F(UpdateCoordinatorTest, RedownloadsACorruptedStagedCandidate) {
   const auto original = ReadFile(paths.data_root / "current.json");
   const auto library = paths.data_root / "payloads" /

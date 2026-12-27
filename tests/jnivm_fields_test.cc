@@ -46,6 +46,49 @@ TEST_F(JniFieldsTest, StaticFieldOwnsItsValueAfterLocalReferenceIsDeleted) {
   env->SetStaticObjectField(clazz, field, nullptr);
 }
 
+TEST_F(JniFieldsTest, WindowResizeUpdatesExistingAndroidViewAndConfiguration) {
+  jclass window_class = env->FindClass("android/view/Window");
+  jobject window = env->AllocObject(window_class);
+  jobject view = env->CallObjectMethod(
+      window, env->GetMethodID(window_class, "getDecorView",
+                               "()Landroid/view/View;"));
+  ASSERT_NE(view, nullptr);
+  jclass view_class = env->GetObjectClass(view);
+  const auto width = env->GetFieldID(view_class, "width", "I");
+  const auto height = env->GetFieldID(view_class, "height", "I");
+  const auto get_width = env->GetMethodID(view_class, "getWidth", "()I");
+  const jint original_width = env->GetIntField(view, width);
+  const jint original_height = env->GetIntField(view, height);
+  jclass resources_class = env->FindClass("android/content/res/Resources");
+  jobject resources = env->CallObjectMethod(
+      view, env->GetMethodID(view_class, "getResources",
+                             "()Landroid/content/res/Resources;"));
+  ASSERT_NE(resources, nullptr);
+  jobject cached_configuration = env->CallObjectMethod(
+      resources, env->GetMethodID(resources_class, "getConfiguration",
+                                  "()Landroid/content/res/Configuration;"));
+  ASSERT_NE(cached_configuration, nullptr);
+  jclass config_class = env->GetObjectClass(cached_configuration);
+  const auto width_dp = env->GetFieldID(config_class, "screenWidthDp", "I");
+  const auto height_dp = env->GetFieldID(config_class, "screenHeightDp", "I");
+
+  SetAndroidWindowSize(1360, 900);
+  EXPECT_EQ(env->CallIntMethod(view, get_width), 1360);
+  EXPECT_EQ(env->GetIntField(view, height), 900);
+  EXPECT_EQ(env->GetIntField(cached_configuration, width_dp), 1360);
+  EXPECT_EQ(env->GetIntField(cached_configuration, height_dp), 900);
+
+  SetAndroidWindowSize(1000, 720);
+  SetAndroidWindowSize(0, 0);
+  EXPECT_EQ(env->CallIntMethod(view, get_width), 1000);
+  EXPECT_EQ(env->GetIntField(view, height), 720);
+  jobject configuration = CreateAndroidConfiguration(env);
+  EXPECT_NE(configuration, nullptr);
+  EXPECT_EQ(env->GetIntField(configuration, width_dp), 1000);
+  EXPECT_EQ(env->GetIntField(configuration, height_dp), 720);
+  SetAndroidWindowSize(original_width, original_height);
+}
+
 TEST_F(JniFieldsTest, ReadingStaticFieldReturnsAnIndependentLocalReference) {
   const auto field = env->GetStaticFieldID(clazz, "read", "Ljava/lang/String;");
   const auto value = env->NewStringUTF("retained");

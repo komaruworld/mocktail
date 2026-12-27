@@ -32,6 +32,7 @@ int main(int argc, char** argv) {
   if (argc != 3 || std::string_view(argv[1]) != "update" ||
       (std::string_view(argv[2]) != "--startup-preflight" &&
        std::string_view(argv[2]) != "--force-run-latest" &&
+       std::string_view(argv[2]) != "--recover-outdated" &&
        std::string_view(argv[2]) != "--download-only")) {
     return 64;
   }

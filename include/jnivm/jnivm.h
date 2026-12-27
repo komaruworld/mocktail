@@ -70,6 +70,9 @@ using RobloxCookieGetter = jstring (*)(JNIEnv* env, jclass clazz,
 
 jobject CreateAndroidConfiguration(JNIEnv *env);
 
+// Update the emulated Android views from the last usable drawable extent.
+void SetAndroidWindowSize(std::int32_t width, std::int32_t height);
+
 // A stored credential replaces the bound provider for the rest of this VM's
 // lifetime.
 struct RobloxCredentialSinkCallbacks {

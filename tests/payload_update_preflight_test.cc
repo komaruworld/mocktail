@@ -181,12 +181,44 @@ TEST(PayloadUpdatePreflightTest, RunsForceLatestThroughNativeUpdater) {
   const MapEnvironment environment = NativeEnvironment();
   const RuntimePaths paths = RuntimePaths::FromEnvironment(environment);
 
-  const auto result = RunPayloadUpdatePreflight(environment, paths, true);
+  const auto result = RunPayloadUpdatePreflight(
+      environment, paths, PayloadUpdateMode::kForceLatest);
 
   ASSERT_TRUE(result) << result.error;
   EXPECT_TRUE(result.attempted);
   EXPECT_EQ(ReadLines(capture),
-            std::vector<std::string>({"--force-run-latest"}));
+             std::vector<std::string>({"--force-run-latest"}));
+}
+
+TEST(PayloadUpdatePreflightTest, RequestsVerifiedUpdateAfterDisconnect) {
+  TemporaryDirectory temporary;
+  const auto capture = temporary.root() / "argument";
+  ScopedVariable capture_variable("MOCKTAIL_TEST_UPDATE_ARGUMENT_CAPTURE",
+                                  capture.string());
+  const MapEnvironment environment = NativeEnvironment();
+  const auto result = RunPayloadUpdatePreflight(
+      environment, RuntimePaths::FromEnvironment(environment),
+      PayloadUpdateMode::kRecoverOutdated);
+  ASSERT_TRUE(result) << result.error;
+  EXPECT_TRUE(result.attempted);
+  EXPECT_EQ(ReadLines(capture), std::vector<std::string>({"--recover-outdated"}));
+}
+
+TEST(PayloadUpdatePreflightTest, MatchesOnlyNativeNetworkDisconnect280) {
+  EXPECT_TRUE(IsOutdatedRobloxDisconnectLog(
+      "Roblox", "2026-11-12T23:23:49.525Z,5.525011,6a1d1b40,7 "
+                "[FLog::Network] Disconnect reason received: 280"));
+  EXPECT_TRUE(IsOutdatedRobloxDisconnectLog(
+      "Roblox", "[FLog::Network] Disconnection Notification. Reason: 280\r\n"));
+  EXPECT_FALSE(IsOutdatedRobloxDisconnectLog(
+      "Roblox", "[FLog::Network] Disconnect reason received: 2800"));
+  EXPECT_FALSE(IsOutdatedRobloxDisconnectLog(
+      "Roblox", "[FLog::Network] Disconnect reason received: 319"));
+  EXPECT_FALSE(IsOutdatedRobloxDisconnectLog(
+      "Roblox",
+      "[FLog::CreatorOutput] [FLog::Network] Disconnect reason received: 280"));
+  EXPECT_FALSE(IsOutdatedRobloxDisconnectLog(
+      "Other", "[FLog::Network] Disconnect reason received: 280"));
 }
 
 TEST(PayloadUpdatePreflightTest, RunsPackagedUpdaterFromProjectBin) {
@@ -416,7 +448,8 @@ TEST(PayloadUpdatePreflightTest, ReportsSilentForcedLatestFailure) {
   ScopedVariable exit_variable("MOCKTAIL_TEST_UPDATE_EXIT", "127");
   const auto environment = NativeEnvironment();
   const auto result = RunPayloadUpdatePreflight(
-      environment, RuntimePaths::FromEnvironment(environment), true);
+      environment, RuntimePaths::FromEnvironment(environment),
+      PayloadUpdateMode::kForceLatest);
 
   EXPECT_FALSE(result);
   EXPECT_EQ(result.error, "forced latest Roblox run failed");

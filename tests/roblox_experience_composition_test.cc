@@ -38,6 +38,8 @@ struct Probe {
   int app_starts = 0;
   int app_pauses = 0;
   int app_surface_width = 0;
+  int app_viewport_width_mm = 0;
+  int app_viewport_height_mm = 0;
   float app_dpi_scale = 0.0f;
   int app_start_surface_width = 0;
   int64_t app_user_id = 0;
@@ -412,6 +414,10 @@ void UpdateApp(JNIEnv* env, jclass, jobject surface, jobject platform_params) {
   g_probe->app_surface_width =
       env->GetIntField(surface, env->GetFieldID(surface_class, "width", "I"));
   jclass params_class = env->GetObjectClass(platform_params);
+  g_probe->app_viewport_width_mm = env->GetIntField(
+      platform_params, env->GetFieldID(params_class, "viewportWidthMm", "I"));
+  g_probe->app_viewport_height_mm = env->GetIntField(
+      platform_params, env->GetFieldID(params_class, "viewportHeightMm", "I"));
   g_probe->app_dpi_scale = env->GetFloatField(
       platform_params, env->GetFieldID(params_class, "dpiScale", "F"));
   env->DeleteLocalRef(surface_class);
@@ -984,11 +990,14 @@ TEST(RobloxExperienceCompositionTest,
   ASSERT_NE(probe.callback, nullptr);
 
   probe.observed_surface.width = 960;
-  probe.observed_surface.dpi_scale = 2.0f;
+  probe.observed_surface.height = 600;
+  probe.observed_surface.dpi_scale = 1.25f;
   ASSERT_TRUE(composition.DrainPlatformEvents().ok());
   EXPECT_EQ(probe.app_updates, 1);
   EXPECT_EQ(probe.app_surface_width, 960);
-  EXPECT_FLOAT_EQ(probe.app_dpi_scale, 2.0f);
+  EXPECT_EQ(probe.app_viewport_width_mm, 152);
+  EXPECT_EQ(probe.app_viewport_height_mm, 95);
+  EXPECT_FLOAT_EQ(probe.app_dpi_scale, 1.25f);
 
   JNIEnv* env = vm.GetJNIEnv();
   jclass callback_class = env->GetObjectClass(probe.callback);
