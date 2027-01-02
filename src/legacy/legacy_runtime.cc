@@ -5255,7 +5255,6 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
       "pthread_getspecific",
       "pthread_setspecific",
       "pthread_sigmask",
-      "pthread_setname_np",
 
       // Standard C library functions resolved from host libc.
       "strcmp",
@@ -5506,6 +5505,9 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
   RegisterBionicPathWrappers();
   linker::RegisterSymbol("prctl",
                          reinterpret_cast<void*>(mocktail_bionic_prctl));
+  linker::RegisterSymbol(
+      "pthread_setname_np",
+      reinterpret_cast<void*>(mocktail_bionic_pthread_setname_np));
   linker::RegisterSymbol(
       "setsockopt", reinterpret_cast<void*>(mocktail_bionic_setsockopt));
   linker::RegisterSymbol("sendmsg",

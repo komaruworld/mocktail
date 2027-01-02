@@ -10,6 +10,7 @@
 #include <atomic>
 #include <cstring>
 #include <limits>
+#include <mutex>
 #include <new>
 
 #if defined(__GLIBC__)
@@ -26,6 +27,9 @@ struct ThreadStartContext {
 };
 
 std::atomic<NativeThreadInitializer> g_thread_initializer{nullptr};
+std::mutex g_default_affinity_mutex;
+bool g_default_affinity_enabled = false;
+cpu_set_t g_default_affinity_mask{};
 
 // Roblox requests maximum-priority FIFO for its Main thread. On hosts with
 // RLIMIT_RTPRIO=99 this succeeds and later trips the finite RLIMIT_RTTIME.
@@ -188,6 +192,18 @@ void ConfigureBionicPthreadThreadInitializer(
   g_thread_initializer.store(initializer, std::memory_order_release);
 }
 
+void ConfigureBionicPthreadDefaultCpuAffinity(
+    const cpu_set_t* mask) noexcept {
+  std::lock_guard<std::mutex> lock(g_default_affinity_mutex);
+  if (mask == nullptr) {
+    g_default_affinity_enabled = false;
+    CPU_ZERO(&g_default_affinity_mask);
+  } else {
+    g_default_affinity_mask = *mask;
+    g_default_affinity_enabled = true;
+  }
+}
+
 int CreateBionicPthread(pthread_t* thread,
                         const MocktailBionicPthreadAttr* attr,
                         void* (*start_routine)(void*), void* argument) {
@@ -215,6 +231,21 @@ int CreateBionicPthread(pthread_t* thread,
           HostStackSizeForGuest(kBionicLp64DefaultThreadStackSize));
     } else {
       result = CopySupportedThreadAttributes(*attr, &normalized_attr);
+    }
+    if (result == 0) {
+      cpu_set_t default_mask;
+      bool apply_default_mask = false;
+      {
+        std::lock_guard<std::mutex> lock(g_default_affinity_mutex);
+        if (g_default_affinity_enabled) {
+          default_mask = g_default_affinity_mask;
+          apply_default_mask = true;
+        }
+      }
+      if (apply_default_mask) {
+        (void)pthread_attr_setaffinity_np(&normalized_attr,
+                                          sizeof(default_mask), &default_mask);
+      }
     }
   }
 
