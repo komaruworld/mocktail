@@ -4469,7 +4469,8 @@ std::cerr << "  [engine] nativeAppBridgeV2InitWithParams recovered\n"
 }  // namespace
 
 int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
-                          RuntimeDependencies dependencies) {
+                           RuntimeDependencies dependencies,
+                           const std::atomic<bool>& outdated_roblox) {
   const bool user_overrode_start_lua_app_dm =
       HasEnvValue("MOCKTAIL_START_LUA_APP_DM");
   const bool user_overrode_start_lua_step =
@@ -4823,6 +4824,14 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
              1);
     }
   }
+  const auto sync_android_window_size = [] {
+    const auto surface = mocktail::window::GetWindowSurfaceSnapshot();
+    if (surface.available) {
+      jnivm::SetAndroidWindowSize(static_cast<int32_t>(surface.width),
+                                static_cast<int32_t>(surface.height));
+    }
+  };
+  sync_android_window_size();
   const SDL_SystemTheme system_theme =
       window_initialised ? SDL_GetSystemTheme() : SDL_SYSTEM_THEME_UNKNOWN;
   const bool system_dark_theme = system_theme == SDL_SYSTEM_THEME_DARK;
@@ -6930,6 +6939,7 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
   bool game_surface_events_completed = true;
   bool input_shutdown_completed = window_input_runtime == nullptr;
   bool resize_readiness_completed = true;
+  bool stopped_for_update = false;
   if (mocktail::window::IsInitialised()) {
     std::cout << "  [main] entering SDL event loop (close the window to quit)\n"
               << std::flush;
@@ -6987,9 +6997,14 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
     while (true) {
       const uint64_t fps_tick_start_ns = fps_trace ? MonotonicNanos() : 0;
       const bool keep_window_open = mocktail::window::PumpEvents();
+      sync_android_window_size();
       game_surface_events_completed = drain_game_surface_events();
       const uint64_t fps_after_sdl_ns = fps_trace ? MonotonicNanos() : 0;
       if (!game_surface_events_completed || !keep_window_open) {
+        break;
+      }
+      if (outdated_roblox.load(std::memory_order_relaxed)) {
+        stopped_for_update = true;
         break;
       }
       ++main_loop_ticks;
@@ -7086,7 +7101,10 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
         }
       }
     }
-    std::cout << "  [main] window closed, shutting down\n" << std::flush;
+    std::cout << (stopped_for_update
+                      ? "  [main] Roblox reported disconnect 280; shutting down\n"
+                      : "  [main] window closed, shutting down\n")
+              << std::flush;
     real_frame_presented = mocktail::window::HasPresentedFrame();
     if (text_input_bridge != nullptr) {
       input_shutdown_completed = text_input_bridge->Shutdown().ok();
@@ -7251,5 +7269,5 @@ int mocktail::legacy::Run(const runtime::CommandLineOptions& options,
     return EXIT_FAILURE;
   }
 
-  return EXIT_SUCCESS;
+  return stopped_for_update ? kOutdatedRobloxExitStatus : EXIT_SUCCESS;
 }

@@ -385,10 +385,23 @@ std::vector<std::string> ChildEnvironment(const RuntimePaths& paths,
 
 }  // namespace
 
+bool IsOutdatedRobloxDisconnectLog(std::string_view tag,
+                                  std::string_view message) {
+  if (tag != "Roblox") return false;
+  // Roblox prefixes this native network channel with timestamps and thread IDs.
+  const auto channel = message.find('[');
+  if (channel == std::string_view::npos) return false;
+  const auto last = message.find_last_not_of(" \t\r\n");
+  const auto text = message.substr(channel, last - channel + 1);
+  return text == "[FLog::Network] Disconnect reason received: 280" ||
+         text == "[FLog::Network] Disconnection Notification. Reason: 280";
+}
+
 PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
     const Environment& environment, const RuntimePaths& paths,
-    bool force_run_latest) {
+    PayloadUpdateMode mode) {
   PayloadUpdatePreflightResult result;
+  const bool force_run_latest = mode == PayloadUpdateMode::kForceLatest;
   if (!force_run_latest &&
       (Enabled(environment, "MOCKTAIL_SKIP_UPDATE_CHECK") ||
        environment.HasNonEmpty("ROBLOX_LIB_PATH"))) {
@@ -397,7 +410,7 @@ PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
 
   const std::filesystem::path helper = UpdateHelper(environment);
   if (helper.empty()) {
-    if (force_run_latest ||
+    if (mode != PayloadUpdateMode::kStartup ||
         environment.HasNonEmpty("MOCKTAIL_RUNTIME_LIBRARY_DIR")) {
       result.error = "cannot locate the Mocktail update helper";
     }
@@ -409,9 +422,11 @@ PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
   char update[] = "update";
   char startup_preflight[] = "--startup-preflight";
   char force_latest[] = "--force-run-latest";
-  char* arguments[] = {helper_string.data(), update,
-                       force_run_latest ? force_latest : startup_preflight,
-                       nullptr};
+  char recover_outdated[] = "--recover-outdated";
+  char* option = startup_preflight;
+  if (force_run_latest) option = force_latest;
+  if (mode == PayloadUpdateMode::kRecoverOutdated) option = recover_outdated;
+  char* arguments[] = {helper_string.data(), update, option, nullptr};
   UpdateProgressMonitor progress = UpdateProgressMonitor::Start(environment);
   std::vector<std::string> child_environment =
       ChildEnvironment(paths, progress.socket());
@@ -473,8 +488,13 @@ PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
     return result;
   }
   if (!WIFEXITED(child_status) || WEXITSTATUS(child_status) != 0) {
-    result.error = force_run_latest ? "forced latest Roblox run failed"
-                                     : "Roblox update preflight failed";
+    if (force_run_latest) {
+      result.error = "forced latest Roblox run failed";
+    } else if (mode == PayloadUpdateMode::kRecoverOutdated) {
+      result.error = "Roblox update check failed";
+    } else {
+      result.error = "Roblox update preflight failed";
+    }
     result.details = stderr_relay.failure();
     if (WIFSIGNALED(child_status)) {
       const int signal = WTERMSIG(child_status);

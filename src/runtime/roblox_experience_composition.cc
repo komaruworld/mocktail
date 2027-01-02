@@ -10,6 +10,7 @@
 #include <utility>
 
 #include "jnivm/jnivm.h"
+#include "runtime/display_size.h"
 #include "runtime/external_launch_broker.h"
 #include "runtime/roblox_launch_uri.h"
 #include "runtime/webview_helper_launcher.h"
@@ -1468,7 +1469,10 @@ void RobloxExperienceComposition::RunActiveLaunch() {
   if (task == nullptr)
     return;
   Status status =
-      BuildLaunchObjects(task->context.game_surface, &task->context.surface,
+      BuildLaunchObjects(task->context.game_surface,
+                         surface_config_.viewport_width_mm,
+                         surface_config_.viewport_height_mm,
+                         &task->context.surface,
                          &task->context.platform_params);
   if (status.ok()) {
     task->context.device_params = nullptr;
@@ -1813,7 +1817,8 @@ Status RobloxExperienceComposition::BuildLuaAppGlobalObjects() {
 }
 
 Status RobloxExperienceComposition::BuildLaunchObjects(
-    const GameSurface& surface, jobject* surface_object,
+    const GameSurface& surface, int32_t viewport_width_mm,
+    int32_t viewport_height_mm, jobject* surface_object,
     jobject* platform_params) {
   if (surface_object == nullptr || platform_params == nullptr) {
     return Invalid("fresh launch JNI outputs are null");
@@ -1861,9 +1866,9 @@ Status RobloxExperienceComposition::BuildLaunchObjects(
                              ? surface.dpi_scale
                              : surface_config_.dpi_scale) &&
         SetField<jint>(env, params_local, params_class, "viewportWidthMm", "I",
-                       surface_config_.viewport_width_mm) &&
+                       viewport_width_mm) &&
         SetField<jint>(env, params_local, params_class, "viewportHeightMm", "I",
-                       surface_config_.viewport_height_mm) &&
+                       viewport_height_mm) &&
         SetField<jboolean>(
             env, params_local, params_class, "isTouchDevice", "Z",
             surface_config_.is_touch_device ? JNI_TRUE : JNI_FALSE) &&
@@ -1894,6 +1899,15 @@ Status RobloxExperienceComposition::BuildLaunchObjects(
   *surface_object = surface_local;
   *platform_params = params_local;
   return Status::Ok();
+}
+
+Status RobloxExperienceComposition::BuildLuaAppSurfaceObjects(
+    const GameSurface& surface, jobject* surface_object, jobject* platform_params) {
+  // Match the viewport conversion used at LuaApp startup.
+  return BuildLaunchObjects(
+      surface, PixelsToMillimetersAt160Dpi(static_cast<int32_t>(surface.width)),
+      PixelsToMillimetersAt160Dpi(static_cast<int32_t>(surface.height)),
+      surface_object, platform_params);
 }
 
 Status RobloxExperienceComposition::BuildLuaAppStartParams(
@@ -2008,7 +2022,8 @@ Status RobloxExperienceComposition::RestartLuaAppSurface(
 
   jobject surface_object = nullptr;
   jobject platform_params = nullptr;
-  status = BuildLaunchObjects(surface, &surface_object, &platform_params);
+  status =
+      BuildLuaAppSurfaceObjects(surface, &surface_object, &platform_params);
   jobject start_app_params = nullptr;
   if (status.ok()) {
     status =
@@ -2078,7 +2093,8 @@ Status RobloxExperienceComposition::RebindLuaAppSurface(
   }
   jobject surface_object = nullptr;
   jobject platform_params = nullptr;
-  status = BuildLaunchObjects(surface, &surface_object, &platform_params);
+  status =
+      BuildLuaAppSurfaceObjects(surface, &surface_object, &platform_params);
   if (!status.ok()) {
     return status;
   }

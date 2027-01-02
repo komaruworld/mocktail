@@ -214,8 +214,13 @@ class RobloxExperienceComposition final {
   void RunActiveLaunch();
   Status BuildPlatformGlobalObjects();
   Status BuildLuaAppGlobalObjects();
-  Status BuildLaunchObjects(const GameSurface& surface, jobject* surface_object,
+  Status BuildLaunchObjects(const GameSurface& surface,
+                            int32_t viewport_width_mm,
+                            int32_t viewport_height_mm, jobject* surface_object,
                             jobject* platform_params);
+  Status BuildLuaAppSurfaceObjects(const GameSurface& surface,
+                                  jobject* surface_object,
+                                  jobject* platform_params);
   Status BuildLuaAppStartParams(
       JNIEnv* env, const RobloxLuaAppExperienceReadiness& readiness,
       jobject surface_object, jobject platform_params, jobject activity,

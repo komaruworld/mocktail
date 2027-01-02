@@ -34,6 +34,7 @@ class FailureDialogMonitor final {
   bool active() const { return socket_ >= 0; }
   void SetMessage(std::string_view message);
   void MarkSuccessful();
+  void MarkFailed();
 
  private:
   FailureDialogMonitor(int socket, int helper_pid);

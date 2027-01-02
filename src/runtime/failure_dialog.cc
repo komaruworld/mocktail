@@ -255,6 +255,8 @@ void FailureDialogMonitor::SetMessage(std::string_view message) {
 
 void FailureDialogMonitor::MarkSuccessful() { Finish(kSuccessPacket); }
 
+void FailureDialogMonitor::MarkFailed() { Finish(kFailurePacket); }
+
 void FailureDialogMonitor::Finish(char disposition) {
   if (!active()) {
     return;

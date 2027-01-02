@@ -1,6 +1,7 @@
 #ifndef MOCKTAIL_LEGACY_LEGACY_RUNTIME_H_
 #define MOCKTAIL_LEGACY_LEGACY_RUNTIME_H_
 
+#include <atomic>
 #include <memory>
 #include <utility>
 
@@ -88,9 +89,12 @@ class RuntimeDependencies final {
   ShutdownBeforePlatformCallback shutdown_before_platform_ = nullptr;
 };
 
+inline constexpr int kOutdatedRobloxExitStatus = 20;
+
 // Transitional runtime kept for the reverse-engineered startup path.
 int Run(const runtime::CommandLineOptions& options,
-        RuntimeDependencies dependencies);
+        RuntimeDependencies dependencies,
+        const std::atomic<bool>& outdated_roblox);
 
 }  // namespace mocktail::legacy
 

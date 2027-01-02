@@ -804,6 +804,10 @@ UpdateResult RunUpdate(const UpdatePaths& paths, const UpdateRequest& request,
     result = std::move(unsafe);
     return finish();
   }
+  if (request.recover_outdated && !configured.config.automatic) {
+    result.error = "automatic Roblox updates are disabled";
+    return finish();
+  }
   if (!configured.config.automatic &&
       (request.startup_preflight || request.download_only)) {
     save_phase("disabled");

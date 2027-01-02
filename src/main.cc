@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <cstddef>
@@ -23,6 +24,7 @@
 #include "mocktail/audio/fmod_jni_audio_bridge.h"
 #include "mocktail/audio/webrtc_jni_audio_bridge.h"
 #include "mocktail/audio/roblox_output_device_bridge.h"
+#include "mocktail/platform/android_log_observer.h"
 #include "runtime/auth_runtime_composition.h"
 #include "runtime/command_line.h"
 #include "runtime/crash_report_policy.h"
@@ -58,6 +60,20 @@
 #include "window/window.h"
 
 namespace {
+
+std::atomic<bool> g_outdated_roblox{false};
+bool g_observe_roblox_fullscreen = false;
+bool g_observe_roblox_disconnect = false;
+
+void ObserveRobloxLog(int, const char* tag, const char* message) {
+  if (g_observe_roblox_fullscreen) {
+    (void)mocktail::window::RequestFullscreenFromRobloxMenuLog(tag, message);
+  }
+  if (g_observe_roblox_disconnect && tag != nullptr && message != nullptr &&
+      mocktail::runtime::IsOutdatedRobloxDisconnectLog(tag, message)) {
+    g_outdated_roblox.store(true, std::memory_order_relaxed);
+  }
+}
 
 struct AndroidWindowBridgeContext {};
 
@@ -295,7 +311,9 @@ int main(int argc, char* argv[]) {
     std::cerr << "[runtime] WARNING: latest Roblox will run once without "
                  "approval and will not become the active payload\n";
     const mocktail::runtime::PayloadUpdatePreflightResult force_latest =
-        mocktail::runtime::RunPayloadUpdatePreflight(environment, paths, true);
+        mocktail::runtime::RunPayloadUpdatePreflight(
+            environment, paths,
+            mocktail::runtime::PayloadUpdateMode::kForceLatest);
     if (!force_latest) {
       std::cerr << "[FATAL] " << force_latest.error;
       if (!force_latest.details.empty()) {
@@ -1109,8 +1127,14 @@ int main(int argc, char* argv[]) {
     mocktail::runtime::LogProcessDiagnostics(
         mocktail::runtime::ProcessDiagnosticStage::kNativeRuntime);
   }
-  int runtime_status =
-      mocktail::legacy::Run(command_line.options, std::move(dependencies));
+  g_observe_roblox_fullscreen = fullscreen_bridge.installed();
+  g_observe_roblox_disconnect =
+      command_line.options.mode == mocktail::runtime::CommandMode::kRun &&
+      !isolated_canary;
+  mocktail_android_log_set_observer(&ObserveRobloxLog);
+  int runtime_status = mocktail::legacy::Run(
+      command_line.options, std::move(dependencies), g_outdated_roblox);
+  mocktail_android_log_set_observer(nullptr);
   background_update.Stop();
   if (command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
     mocktail::runtime::LogProcessDiagnostics(
@@ -1127,10 +1151,6 @@ int main(int argc, char* argv[]) {
   }
   if (dependencies.jni_vm() != nullptr)
     dependencies.jni_vm()->ClearRobloxCredentialSink();
-  if (runtime_status != EXIT_SUCCESS) {
-    failure_dialog.SetMessage("Roblox stopped with error code " +
-                              std::to_string(runtime_status) + ".");
-  }
   support_bundle_guard.SetExitCode(runtime_status);
   output_device_bridge.Shutdown();
   fullscreen_bridge.Shutdown();
@@ -1140,15 +1160,47 @@ int main(int argc, char* argv[]) {
     std::cerr << "  [gamemode] release failed: "
               << game_mode_stop_status.message() << '\n';
   }
-  if (runtime_status == EXIT_SUCCESS &&
+  if (runtime_status == mocktail::legacy::kOutdatedRobloxExitStatus) {
+    std::string message =
+        "Roblox disconnected with error 280. The installed Roblox client "
+        "may be out of date.";
+    if (uses_managed_payload) {
+      const auto recovery = mocktail::runtime::RunPayloadUpdatePreflight(
+          environment, paths,
+          mocktail::runtime::PayloadUpdateMode::kRecoverOutdated);
+      if (!recovery) {
+        message += "\n\n" + (recovery.details.empty() ? recovery.error
+                                                      : recovery.details);
+      } else if (recovery.attempted) {
+        message +=
+            "\n\nRoblox was updated. Reopen Mocktail and try joining again.";
+      } else {
+        message += "\n\nEnable Roblox update checks, then reopen Mocktail.";
+      }
+    } else {
+      message += "\n\nUpdate the manually configured Roblox installation and "
+                 "reopen Mocktail.";
+    }
+    std::cerr << "  [update] " << message << '\n';
+    failure_dialog.SetMessage(message);
+  } else if (runtime_status != EXIT_SUCCESS) {
+    failure_dialog.SetMessage("Roblox stopped with error code " +
+                              std::to_string(runtime_status) + ".");
+  }
+  if ((runtime_status == EXIT_SUCCESS ||
+       runtime_status == mocktail::legacy::kOutdatedRobloxExitStatus) &&
       command_line.options.mode == mocktail::runtime::CommandMode::kRun) {
-    failure_dialog.MarkSuccessful();
+    if (runtime_status == EXIT_SUCCESS) {
+      failure_dialog.MarkSuccessful();
+    } else {
+      failure_dialog.MarkFailed();
+    }
     support_bundle_guard.Disarm();
     // Guest atexit handlers target workers that cannot be joined. Host
     // shutdown is already complete here, so do not re-enter guest teardown.
     std::cout.flush();
     std::cerr.flush();
-    std::_Exit(EXIT_SUCCESS);
+    std::_Exit(runtime_status);
   }
   if (runtime_status == EXIT_SUCCESS) {
     failure_dialog.MarkSuccessful();

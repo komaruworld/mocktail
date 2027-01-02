@@ -520,7 +520,6 @@ target_link_libraries(mocktail_roblox_fullscreen_runtime PUBLIC
   PRIVATE
     mocktail_linker
     mocktail_window
-    stub_log
 )
 mocktail_apply_compile_options(mocktail_roblox_fullscreen_runtime)
 
@@ -620,6 +619,7 @@ target_link_libraries(mocktail PRIVATE
   mocktail_roblox_fullscreen_runtime
   mocktail_window
   libc_shim
+  stub_log
 )
 
 # Libraries loaded with dlopen() need the stub symbols.

@@ -26,8 +26,6 @@ class RobloxFullscreenRuntimeBridge final {
   bool installed() const { return installed_; }
 
  private:
-  static void ObserveAndroidLog(int priority, const char* tag,
-                                const char* message);
   static bool SynchronizeState(void* context, bool fullscreen);
   bool ApplyState(bool fullscreen);
 

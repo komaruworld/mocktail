@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 
 #include "runtime/environment.h"
@@ -21,9 +22,14 @@ struct PayloadUpdatePreflightResult {
   explicit operator bool() const { return error.empty(); }
 };
 
+enum class PayloadUpdateMode { kStartup, kForceLatest, kRecoverOutdated };
+
+bool IsOutdatedRobloxDisconnectLog(std::string_view tag,
+                                  std::string_view message);
+
 PayloadUpdatePreflightResult RunPayloadUpdatePreflight(
     const Environment& environment, const RuntimePaths& paths,
-    bool force_run_latest = false);
+    PayloadUpdateMode mode = PayloadUpdateMode::kStartup);
 
 class BackgroundPayloadUpdate final {
  public:
